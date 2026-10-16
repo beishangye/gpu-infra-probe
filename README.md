@@ -103,6 +103,8 @@ python3 generate_report.py
    - `health_report.json` —— 健康评分 + 检查项
 3. 项目根目录会生成 `report_YYYYMMDD_HHMMSS.html`，浏览器自动打开
 4. 报告中应能看到：GPU 基本信息表、健康评分、拓扑图、系统信息
+<img width="2233" height="1328" alt="image" src="https://github.com/user-attachments/assets/92602f14-9916-41a4-b079-1dbc0f7ec09e" />
+<img width="2168" height="1213" alt="image" src="https://github.com/user-attachments/assets/3647dd9a-bf7f-4597-8952-1ad65ba8a2bf" />
 
 ## 健康检查阈值
 
