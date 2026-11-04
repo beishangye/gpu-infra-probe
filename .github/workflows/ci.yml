@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: 静态检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+
+  test:
+    name: 测试 (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest
+
+  e2e:
+    name: 端到端（无 GPU 环境跑样本数据）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 用样本数据跑完整流程
+        run: |
+          mkdir -p /tmp/probe-data
+          cp examples/sample_data/* /tmp/probe-data/
+          python run_probe.py --skip-collect --no-open \
+            --data-dir /tmp/probe-data \
+            --output report_ci.html
+
+      - name: 校验报告内容
+        run: |
+          test -f report_ci.html
+          grep -q "00000000:09:00.0" report_ci.html
+          if grep -q "__REPORT_DATA_PLACEHOLDER__" report_ci.html; then
+            echo "报告未注入数据"; exit 1
+          fi
+
+      - name: 校验退出码语义（存在 error 时 --fail-on 必须返回 2）
+        run: |
+          set +e
+          python run_probe.py --skip-collect --no-open --fail-on error \
+            --data-dir /tmp/probe-data --output /tmp/report2.html
+          code=$?
+          set -e
+          test "$code" = "2" || { echo "期望退出码 2，实际 $code"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sample-report
+          path: report_ci.html
