@@ -1,88 +1,130 @@
 #!/usr/bin/env python3
-# gpu-infra-probe 阶段3：可视化层
-# 读取阶段2产出的 JSON + 健康检查结果，填充 HTML 模板，生成最终报告
+# gpu-infra-probe 可视化层：把各阶段 JSON 注入 HTML 模板，生成最终报告
 
+import sys
 import json
+import socket
 from pathlib import Path
 from datetime import datetime
 
-
-TEMPLATE_PATH = Path(__file__).parent / "report_template.html"
-DATA_DIR = Path(__file__).parent / "data"
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+TEMPLATE_PATH = BASE_DIR / "report_template.html"
 PLACEHOLDER = "__REPORT_DATA_PLACEHOLDER__"
+TOOL_VERSION = "1.1.0"
+DMI_MARKER = "======== DMI / BIOS 信息 ========"
 
 
-def _load_json(name):
-    p = DATA_DIR / name
-    if p.exists():
-        with open(p, 'r', encoding='utf-8') as f:
+def _load_json(data_dir, name):
+    path = Path(data_dir) / name
+    if not path.exists():
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
             return json.load(f)
-    return None
+    except (OSError, ValueError):
+        return None
 
 
-def _read_text(name):
-    """读取 data 下匹配 pattern 的最新文件文本"""
-    files = sorted(DATA_DIR.glob(name), reverse=True)
+def _read_text(data_dir, pattern):
+    files = sorted(Path(data_dir).glob(pattern), reverse=True)
     if not files:
         return None
     try:
-        with open(files[0], 'r', encoding='utf-8') as f:
-            return f.read()
-    except Exception:
+        return files[0].read_text(encoding='utf-8', errors='replace')
+    except OSError:
         return None
 
 
-def generate_html(gpu_info, detail_info, topo_info, output_path,
-                 health=None, system=None):
-    """生成完整的HTML报告
+def _split_system_info(text):
+    """system_info 文件里混了 uname、os-release 与 DMI，按标记拆开"""
+    if not text:
+        return {'kernel': None, 'dmi': None}
+    if DMI_MARKER in text:
+        kernel, dmi = text.split(DMI_MARKER, 1)
+        return {'kernel': kernel.strip() or None, 'dmi': dmi.strip() or None}
+    return {'kernel': text.strip() or None, 'dmi': None}
 
-    参数：
-      gpu_info:    list[dict]  parse_basic 产出的 GPU 基础信息
-      detail_info: dict        parse_detail 产出的关键字段
-      topo_info:   dict        parse_topo 产出的拓扑结构
-      output_path: str         最终 HTML 路径
-      health:      dict        health_check 产出的 {score, checks}
-      system:      dict        附加系统信息（kernel / pci_devices / ecc）
-    """
-    with open(TEMPLATE_PATH, 'r', encoding='utf-8') as f:
-        template = f.read()
 
-    report_data = {
-        "gpus": gpu_info or [],
-        "detail": detail_info or {},
-        "topology": topo_info or {},
-        "health": health or {"score": None, "checks": []},
-        "system": system or {},
+def _guess_hostname(kernel_text):
+    """从 uname -a 的第一行取主机名，取不到就退回本机名"""
+    if kernel_text:
+        first = kernel_text.strip().splitlines()[0]
+        parts = first.split()
+        if len(parts) >= 2:
+            return parts[1]
+    try:
+        return socket.gethostname()
+    except OSError:
+        return None
+
+
+def build_report_data(data_dir=None):
+    """汇总各阶段产物，形成注入模板的数据结构"""
+    data_dir = Path(data_dir) if data_dir else DATA_DIR
+
+    system_raw = _read_text(data_dir, 'system_info_*.txt')
+    system = _split_system_info(system_raw)
+    system['pci_devices'] = _read_text(data_dir, 'pci_devices_*.txt')
+    system['ecc_raw'] = _read_text(data_dir, 'ecc_errors_*.txt')
+    system['xid'] = _read_text(data_dir, 'xid_*.log')
+
+    meta_file = _load_json(data_dir, 'latest_meta.json') or {}
+    collect_time = meta_file.get('collect_time')
+
+    return {
+        'meta': {
+            'generated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            'collect_time': collect_time,
+            'hostname': _guess_hostname(system.get('kernel')),
+            'tool_version': TOOL_VERSION,
+        },
+        'gpus': _load_json(data_dir, 'gpu_info.json') or [],
+        'detail': _load_json(data_dir, 'gpu_detail.json') or {},
+        'topology': _load_json(data_dir, 'gpu_topology.json') or {},
+        'health': _load_json(data_dir, 'health_report.json') or {'score': None, 'checks': [], 'gpus': []},
+        'ecc': _load_json(data_dir, 'gpu_ecc.json') or {'gpus': []},
+        'system': system,
     }
-    # 把 JSON 写成 JS 字面量（避免 </script> 注入风险）
+
+def generate_html(report_data, output_path):
+    """把 report_data 注入模板并写出报告，返回路径"""
+    template = TEMPLATE_PATH.read_text(encoding='utf-8')
+    if PLACEHOLDER not in template:
+        raise RuntimeError(f'模板中找不到占位符 {PLACEHOLDER}：{TEMPLATE_PATH}')
+
     data_js = json.dumps(report_data, ensure_ascii=False, indent=2)
+    # 避免数据里出现 </script> 提前闭合脚本块
     data_js = data_js.replace('</', '<\\/')
 
-    filled = template.replace(PLACEHOLDER, data_js)
-    with open(output_path, 'w', encoding='utf-8') as f:
-        f.write(filled)
-    print(f"报告已生成: {output_path}")
+    output_path = Path(output_path)
+    output_path.write_text(template.replace(PLACEHOLDER, data_js), encoding='utf-8')
     return output_path
 
 
-def main():
-    gpus = _load_json("gpu_info.json") or []
-    detail = _load_json("gpu_detail.json") or {}
-    topo = _load_json("gpu_topology.json") or {}
+def main(data_dir=None, output_path=None):
+    """生成报告，成功返回报告路径，失败返回 None"""
+    data_dir = Path(data_dir) if data_dir else DATA_DIR
 
-    health = _load_json("health_report.json") or {"score": None, "checks": []}
+    if not TEMPLATE_PATH.exists():
+        print(f'[ERROR] 模板不存在：{TEMPLATE_PATH}')
+        return None
 
-    # 读取系统信息文本（uname/os-release / lspci / ecc）
-    system = {
-        "kernel": _read_text("system_info_*.txt"),
-        "pci_devices": _read_text("pci_devices_*.txt"),
-        "ecc": _read_text("ecc_errors_*.txt"),
-    }
+    report_data = build_report_data(data_dir)
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_path = Path(__file__).parent / f"report_{ts}.html"
-    generate_html(gpus, detail, topo, str(out_path), health=health, system=system)
+    if output_path is None:
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        output_path = BASE_DIR / f'report_{stamp}.html'
+
+    try:
+        path = generate_html(report_data, output_path)
+    except (OSError, RuntimeError) as exc:
+        print(f'[ERROR] 报告生成失败：{exc}')
+        return None
+
+    print(f'报告已生成: {path}')
+    return path
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    sys.exit(0 if main() else 1)

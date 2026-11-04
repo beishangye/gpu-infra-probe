@@ -1,0 +1,25 @@
+{
+  "_comment": "温度单位摄氏度。power_ratio 不是健康阈值而是工况描述：full_load_from 达到即视为满载（正常，仅提示），只有超过 alarm_over 才说明实际功耗突破了 Power Limit。models 下按型号名子串匹配，覆盖默认值。",
+  "temp": {
+    "ok_max": 75,
+    "warn_max": 82
+  },
+  "power_ratio": {
+    "full_load_from": 0.98,
+    "alarm_over": 1.02
+  },
+  "models": {
+    "H100": {
+      "temp": { "ok_max": 78, "warn_max": 85 }
+    },
+    "H200": {
+      "temp": { "ok_max": 78, "warn_max": 85 }
+    },
+    "A100": {
+      "temp": { "ok_max": 76, "warn_max": 83 }
+    },
+    "A800": {
+      "temp": { "ok_max": 76, "warn_max": 83 }
+    }
+  }
+}

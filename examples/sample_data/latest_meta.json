@@ -1,0 +1,16 @@
+{
+  "timestamp": "20260821_100000",
+  "collect_time": "2026-08-21 10:00:00",
+  "hostname": "gpu-node-01",
+  "has_nvidia_smi": 1,
+  "has_lspci": 1,
+  "files": {
+    "basic_csv": "gpu_basic_20260821_100000.csv",
+    "usage_csv": "gpu_usage_20260821_100000.csv",
+    "detail_txt": "gpu_detail_20260821_100000.txt",
+    "topology_txt": "topology_20260821_100000.txt",
+    "pci_txt": "pci_devices_20260821_100000.txt",
+    "system_txt": "system_info_20260821_100000.txt",
+    "ecc_txt": "ecc_errors_20260821_100000.txt"
+  }
+}

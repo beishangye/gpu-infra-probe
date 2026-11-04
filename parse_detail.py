@@ -1,106 +1,165 @@
 #!/usr/bin/env python3
-# gpu-infra-probe 阶段2：解析层
-# 解析 nvidia-smi -q 输出的文本文件，提取关键字段
-# 扩展：PCIe 链路、性能状态、显存使用率（任务2.2 扩展练习）
+# gpu-infra-probe 解析层：nvidia-smi -q 文本
+#
+# 关键点：nvidia-smi -q 会为每张卡输出一个 "GPU 00000000:XX:00.0" 段落，
+# 必须按段落切分后逐卡解析，否则多卡机器只会读到第 1 张卡的数据。
 
 import re
+import sys
 import json
 from pathlib import Path
 
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
-def extract_value(content, field):
-    """通用提取：从键值对文本中提取字段值
-    nvidia-smi -q 的输出格式为 `    Field Name : value`
-    """
-    # 字段名可能前缀若干空格；值前可能也有空格
-    match = re.search(r'^\s*' + re.escape(field) + r'\s*:\s*(.+?)\s*$', content, re.MULTILINE)
-    return match.group(1).strip() if match else None
+# "GPU 00000000:07:00.0" 段落起始位置
+GPU_BLOCK_RE = re.compile(r'(?m)^(?=GPU [0-9a-fA-F]{8}:)')
 
 
-def extract_section(content, section_name):
-    """提取某个段（如 FB Memory Usage）下的所有键值对，返回 dict"""
+def _search(pattern, text):
+    """在文本中取第一个分组的匹配值，找不到返回 None"""
+    m = re.search(pattern, text, re.MULTILINE)
+    return m.group(1).strip() if m else None
+
+
+def _extract_section(block, name):
+    """提取 "FB Memory Usage" 这类段落下的键值对，返回 dict"""
     pattern = re.compile(
-        r'^\s*' + re.escape(section_name) + r'\s*$\n((?:\s+\S.*:\s*.+\n?)+)',
-        re.MULTILINE
+        r'(?m)^[ \t]*' + re.escape(name) + r'[ \t]*$\n((?:[ \t]+\S.*:\s*.*\n?)+)'
     )
-    m = pattern.search(content)
+    m = pattern.search(block)
     if not m:
         return {}
-    block = m.group(1)
     result = {}
-    for line in block.splitlines():
-        km = re.match(r'\s+(\S.*?):\s*(.+)$', line)
+    for line in m.group(1).splitlines():
+        km = re.match(r'[ \t]+(\S.*?):\s*(.+)$', line)
         if km:
             result[km.group(1).strip()] = km.group(2).strip()
     return result
 
 
-def parse_detail(txt_path):
-    """解析nvidia-smi -q输出的文本文件"""
-    with open(txt_path, 'r', encoding='utf-8') as f:
-        content = f.read()
+def _extract_link(block):
+    """提取 PCIe 链路的「最大能力」与「当前协商值」
 
-    # 提取关键字段
-    driver_match = re.search(r'Driver Version\s*:\s*(.+)', content)
-    cuda_match = re.search(r'CUDA Version\s*:\s*(.+)', content)
+    不同驱动版本的字段形态不一样，这里按可靠性依次尝试：
+      1) GPU Link Info 下的嵌套格式：PCIe Generation / Max / Current
+      2) 扁平格式：PCIe Generation : 4 / Link Width : 16x
+      3) 部分驱动的 Device Current PCIe Link Gen / Width
+    拿到 Max 与 Current 才能判断链路是否降速（x16 掉 x8 是最常见的隐性故障）。
+    """
+    info = {}
 
-    # 提取GPU相关信息（第一个GPU）
-    gpu_match = re.search(r'Product Name\s*:\s*(.+)', content)
-    mem_match = re.search(r'Total\s*:\s*(.+)', content)
+    m = re.search(r'PCIe Generation\s*\n\s*Max\s*:\s*(\S+)\s*\n\s*Current\s*:\s*(\S+)', block)
+    if m:
+        info['pcie_gen_max'], info['pcie_gen_current'] = m.group(1), m.group(2)
 
-    # 扩展练习：PCIe、性能状态、显存使用率
-    pci_gen = extract_value(content, 'PCIe Generation')
-    link_width = extract_value(content, 'Link Width')
-    perf_state = extract_value(content, 'Performance State')
-    fb_mem = extract_section(content, 'FB Memory Usage')
+    m = re.search(r'Link Width\s*\n\s*Max\s*:\s*(\S+)\s*\n\s*Current\s*:\s*(\S+)', block)
+    if m:
+        info['link_width_max'], info['link_width_current'] = m.group(1), m.group(2)
 
-    # 健康检查需要的字段（任务4.2）：温度、功耗、Power Limit
-    gpu_temp = extract_value(content, 'GPU Current Temp')
-    power_draw = extract_value(content, 'Power Draw')
-    power_limit = extract_value(content, 'Power Limit')
+    flat_gen = _search(r'^[ \t]*PCIe Generation[ \t]*:[ \t]*(\S+)', block)
+    if flat_gen:
+        info.setdefault('pcie_gen_max', flat_gen)
+        info.setdefault('pcie_gen_current', flat_gen)
 
-    info = {
-        "driver_version": driver_match.group(1).strip() if driver_match else None,
-        "cuda_version": cuda_match.group(1).strip() if cuda_match else None,
-        "product_name": gpu_match.group(1).strip() if gpu_match else None,
-        "memory_total": mem_match.group(1).strip() if mem_match else None,
-        # 扩展字段
-        "pcie_generation": pci_gen,
-        "link_width": link_width,
-        "performance_state": perf_state,
-        "fb_memory_usage": {
-            "total": fb_mem.get('Total'),
-            "used": fb_mem.get('Used'),
-            "free": fb_mem.get('Free'),
-        },
-        # 健康检查所需字段
-        "gpu_current_temp": gpu_temp,
-        "power_draw": power_draw,
-        "power_limit": power_limit,
-    }
+    cur_gen = _search(r'^[ \t]*Device Current PCIe Link Gen[ \t]*:[ \t]*(\S+)', block)
+    if cur_gen:
+        info['pcie_gen_current'] = cur_gen
+
+    flat_width = _search(r'^[ \t]*Link Width[ \t]*:[ \t]*(\S+)', block)
+    if flat_width:
+        info.setdefault('link_width_max', flat_width)
+        info.setdefault('link_width_current', flat_width)
+
+    cur_width = _search(r'^[ \t]*Device Current PCIe Link Width[ \t]*:[ \t]*(\S+)', block)
+    if cur_width:
+        info['link_width_current'] = cur_width
+
     return info
 
 
-def main():
-    data_dir = Path("./data")
-    files = sorted(data_dir.glob("gpu_detail_*.txt"), reverse=True)
-    if not files:
-        print("未找到 gpu_detail_*.txt 文件")
-        return
-    info = parse_detail(files[0])
+def parse_gpu_block(bus_id, block, index):
+    """解析单个 GPU 段落"""
+    fb_mem = _extract_section(block, 'FB Memory Usage')
+    gpu = {
+        'index': index,
+        'pci_bus_id': bus_id,
+        'product_name': _search(r'^[ \t]*Product Name[ \t]*:[ \t]*(.+)$', block),
+        'uuid': _search(r'^[ \t]*UUID[ \t]*:[ \t]*(.+)$', block),
+        'performance_state': _search(r'^[ \t]*Performance State[ \t]*:[ \t]*(.+)$', block),
+        'gpu_current_temp': _search(r'^[ \t]*GPU Current Temp[ \t]*:[ \t]*(.+)$', block),
+        'power_draw': _search(r'^[ \t]*Power Draw[ \t]*:[ \t]*(.+)$', block),
+        'power_limit': _search(r'^[ \t]*Power Limit[ \t]*:[ \t]*(.+)$', block),
+        'fb_memory_usage': {
+            'total': fb_mem.get('Total'),
+            'used': fb_mem.get('Used'),
+            'free': fb_mem.get('Free'),
+        },
+    }
+    gpu.update(_extract_link(block))
+    return gpu
 
-    out_path = Path("./data/gpu_detail.json")
+
+def split_gpu_blocks(content):
+    """把 nvidia-smi -q 全文按 GPU 段落切开，返回 [(bus_id, block), ...]"""
+    parts = GPU_BLOCK_RE.split(content)
+    blocks = []
+    for part in parts[1:]:
+        m = re.match(r'GPU ([0-9a-fA-F:\.]+)', part)
+        if m:
+            blocks.append((m.group(1), part))
+    return blocks
+
+
+def parse_detail(txt_path):
+    """解析整份 nvidia-smi -q 输出，返回 {driver_version, cuda_version, gpus: [...]}"""
+    content = Path(txt_path).read_text(encoding='utf-8', errors='replace')
+
+    blocks = split_gpu_blocks(content)
+    if blocks:
+        gpus = [parse_gpu_block(bus_id, block, i) for i, (bus_id, block) in enumerate(blocks)]
+    else:
+        # 无 GPU 占位数据（采集阶段没检测到 nvidia-smi）：仍产出一条记录，
+        # 让整条流水线可以跑通，但各字段均为 N/A，健康分会是 N/A 而不是 100。
+        gpus = [parse_gpu_block(None, content, 0)]
+
+    attached = _search(r'^[ \t]*Attached GPUs[ \t]*:[ \t]*(\d+)', content)
+
+    return {
+        'driver_version': _search(r'^[ \t]*Driver Version[ \t]*:[ \t]*(.+)$', content),
+        'cuda_version': _search(r'^[ \t]*CUDA Version[ \t]*:[ \t]*(.+)$', content),
+        'attached_gpus': int(attached) if attached else len(gpus),
+        'gpus': gpus,
+    }
+
+
+def find_latest(data_dir, pattern):
+    files = sorted(Path(data_dir).glob(pattern), reverse=True)
+    return files[0] if files else None
+
+
+def main(data_dir=None):
+    """读取最新 gpu_detail_*.txt，写出 data/gpu_detail.json。成功返回 True"""
+    data_dir = Path(data_dir) if data_dir else DATA_DIR
+
+    latest = find_latest(data_dir, 'gpu_detail_*.txt')
+    if not latest:
+        print(f'[ERROR] 未找到 gpu_detail_*.txt（目录：{data_dir}），请先执行 collect.sh')
+        return False
+
+    info = parse_detail(latest)
+
+    out_path = data_dir / 'gpu_detail.json'
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(info, f, indent=2, ensure_ascii=False)
 
-    print("详情解析完成：")
-    for k, v in info.items():
-        if k == 'fb_memory_usage':
-            print(f"  - fb_memory_usage: {v}")
-        else:
-            print(f"  - {k}: {v}")
-    print(f"  -> JSON 已写出: {out_path}")
+    print(f"详情解析完成：{len(info['gpus'])} 张 GPU（驱动 {info.get('driver_version') or 'N/A'}）")
+    for gpu in info['gpus']:
+        name = gpu.get('product_name') or 'N/A'
+        print(f"  - [{gpu['index']}] {name} | {gpu.get('gpu_current_temp') or 'N/A'}"
+              f" | {gpu.get('power_draw') or 'N/A'} | {gpu.get('performance_state') or 'N/A'}")
+    print(f'  -> JSON 已写出: {out_path}')
+    return True
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    sys.exit(0 if main() else 1)

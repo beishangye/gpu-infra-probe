@@ -3,119 +3,190 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GPU资产巡检报告</title>
+    <title>GPU 资产巡检报告</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <style>
-        body { background: #f0f2f5; padding: 20px; }
-        .card { border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); margin-bottom: 20px; }
-        .status-ok { color: #52c41a; }
-        .status-warn { color: #faad14; }
-        .status-error { color: #ff4d4f; }
-        .status-na { color: #8c8c8c; }
-        .score-circle { font-size: 48px; font-weight: 700; }
-        .kv-list dt { width: 200px; color: #595959; font-weight: 500; }
-        .kv-list dd { margin-left: 220px; color: #262626; }
+        body { background: #f5f6f8; padding: 24px; font-size: 14px; }
+        .card { border-radius: 12px; border: 1px solid #e6e8eb; box-shadow: none; margin-bottom: 20px; }
+        .card-body { padding: 20px 22px; }
+        h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+        h2 { font-size: 16px; font-weight: 600; margin-bottom: 14px; }
+        .kpi { border: 1px solid #e6e8eb; border-radius: 10px; padding: 14px 16px; height: 100%; }
+        .kpi .label { font-size: 12px; color: #8c8c8c; margin-bottom: 6px; }
+        .kpi .value { font-size: 26px; font-weight: 600; line-height: 1.1; }
+        .kpi .unit { font-size: 12px; color: #8c8c8c; margin-left: 2px; }
+        table { font-size: 13px; }
+        thead th { font-weight: 600; color: #595959; white-space: nowrap; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #595959; }
+        pre.sys { background: #fafafa; border: 1px solid #eee; border-radius: 8px; padding: 10px 12px; font-size: 12px; max-height: 260px; overflow: auto; margin-bottom: 0; }
+        .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+        .cell-ok { color: #389e0d; }
+        .cell-warn { color: #d48806; }
+        .cell-error { color: #cf1322; }
+        .cell-na { color: #bfbfbf; }
+        .matrix td, .matrix th { text-align: center; padding: 6px 10px; }
+        .legend span { margin-right: 16px; font-size: 12px; color: #595959; }
+        @media print { body { padding: 0; } .no-print { display: none !important; } .card { break-inside: avoid; } }
     </style>
 </head>
 <body>
-    <div class="container-fluid">
-        <div class="row">
-            <div class="col-12">
-                <div class="card">
-                    <div class="card-body">
-                        <h1>GPU数据中心资产巡检报告</h1>
-                        <p class="text-muted">报告生成时间: <span id="report_time"></span></p>
-                    </div>
-                </div>
+<div class="container-fluid">
+
+    <div class="card">
+        <div class="card-body">
+            <h1>GPU 数据中心资产巡检报告</h1>
+            <div class="text-muted" style="font-size:13px">
+                报告生成时间 <span id="meta-generated">-</span>
+                <span class="mx-2">|</span>数据采集时间 <span id="meta-collected">-</span>
+                <span class="mx-2">|</span>主机 <span id="meta-host" class="mono">-</span>
+                <span class="mx-2">|</span>工具版本 <span id="meta-version" class="mono">-</span>
             </div>
         </div>
-        <!-- 以下为动态内容区域 -->
-        <div id="content"></div>
     </div>
 
-    <!-- ====== 由 generate_report.py 注入的数据 ====== -->
-    <script>
-    // 占位符：generate_report.py 会把下面这行替换为 `var REPORT_DATA = { ... };`
-    var REPORT_DATA = {
+    <div class="row g-3 mb-1" id="kpi-row"></div>
+
+    <div id="content"></div>
+
+</div>
+
+<script>
+var REPORT_DATA = {
+  "meta": {
+    "generated_at": "2026-11-04 19:32:23",
+    "collect_time": "2026-08-21 10:00:00",
+    "hostname": "gpu-node-01",
+    "tool_version": "1.1.0"
+  },
   "gpus": [
     {
       "name": "NVIDIA A10",
-      " index": " 0",
-      " uuid": " GPU-11111111-aaaa-bbbb-cccc-222222222222",
-      " memory.total": " 24576 MiB",
-      " driver_version": " 535.129.03",
       "index": "0",
       "uuid": "GPU-11111111-aaaa-bbbb-cccc-222222222222",
       "memory.total": "24576 MiB",
       "driver_version": "535.129.03",
-      " memory.used": " 512 MiB",
-      " memory.free": " 24064 MiB",
-      " temperature.gpu": " 46",
-      " power.draw": " 75.20 W"
+      "memory.used": "512 MiB",
+      "memory.free": "24064 MiB",
+      "temperature.gpu": "46",
+      "power.draw": "75.20 W"
     },
     {
       "name": "NVIDIA A10",
-      " index": " 1",
-      " uuid": " GPU-33333333-cccc-dddd-eeee-444444444444",
-      " memory.total": " 24576 MiB",
-      " driver_version": " 535.129.03",
       "index": "1",
       "uuid": "GPU-33333333-cccc-dddd-eeee-444444444444",
       "memory.total": "24576 MiB",
       "driver_version": "535.129.03",
-      " memory.used": " 1024 MiB",
-      " memory.free": " 23552 MiB",
-      " temperature.gpu": " 78",
-      " power.draw": " 140.00 W"
+      "memory.used": "1024 MiB",
+      "memory.free": "23552 MiB",
+      "temperature.gpu": "78",
+      "power.draw": "140.00 W"
     },
     {
       "name": "NVIDIA A10",
-      " index": " 2",
-      " uuid": " GPU-55555555-eeee-ffff-0000-666666666666",
-      " memory.total": " 24576 MiB",
-      " driver_version": " 535.129.03",
       "index": "2",
       "uuid": "GPU-55555555-eeee-ffff-0000-666666666666",
       "memory.total": "24576 MiB",
       "driver_version": "535.129.03",
-      " memory.used": " 8192 MiB",
-      " memory.free": " 16384 MiB",
-      " temperature.gpu": " 85",
-      " power.draw": " 148.00 W"
+      "memory.used": "8192 MiB",
+      "memory.free": "16384 MiB",
+      "temperature.gpu": "85",
+      "power.draw": "148.00 W"
     },
     {
       "name": "NVIDIA A10",
-      " index": " 3",
-      " uuid": " GPU-77777777-1111-2222-3333-888888888888",
-      " memory.total": " 24576 MiB",
-      " driver_version": " 535.129.03",
       "index": "3",
       "uuid": "GPU-77777777-1111-2222-3333-888888888888",
       "memory.total": "24576 MiB",
       "driver_version": "535.129.03",
-      " memory.used": " 256 MiB",
-      " memory.free": " 24320 MiB",
-      " temperature.gpu": " 40",
-      " power.draw": " 60.00 W"
+      "memory.used": "256 MiB",
+      "memory.free": "24320 MiB",
+      "temperature.gpu": "40",
+      "power.draw": "60.00 W"
     }
   ],
   "detail": {
     "driver_version": "535.129.03",
     "cuda_version": "12.2",
-    "product_name": "NVIDIA A10",
-    "memory_total": "24576 MiB",
-    "pcie_generation": "4",
-    "link_width": "16x",
-    "performance_state": "P0",
-    "fb_memory_usage": {
-      "total": "24576 MiB",
-      "used": "512 MiB",
-      "free": "24064 MiB"
-    },
-    "gpu_current_temp": "46 C",
-    "power_draw": "75.20 W",
-    "power_limit": "150.00 W"
+    "attached_gpus": 4,
+    "gpus": [
+      {
+        "index": 0,
+        "pci_bus_id": "00000000:07:00.0",
+        "product_name": "NVIDIA A10",
+        "uuid": "GPU-11111111-aaaa-bbbb-cccc-222222222222",
+        "performance_state": "P0",
+        "gpu_current_temp": "46 C",
+        "power_draw": "75.20 W",
+        "power_limit": "150.00 W",
+        "fb_memory_usage": {
+          "total": "24576 MiB",
+          "used": "512 MiB",
+          "free": "24064 MiB"
+        },
+        "pcie_gen_max": "4",
+        "pcie_gen_current": "4",
+        "link_width_max": "16x",
+        "link_width_current": "16x"
+      },
+      {
+        "index": 1,
+        "pci_bus_id": "00000000:08:00.0",
+        "product_name": "NVIDIA A10",
+        "uuid": "GPU-33333333-cccc-dddd-eeee-444444444444",
+        "performance_state": "P2",
+        "gpu_current_temp": "78 C",
+        "power_draw": "140.00 W",
+        "power_limit": "150.00 W",
+        "fb_memory_usage": {
+          "total": "24576 MiB",
+          "used": "1024 MiB",
+          "free": "23552 MiB"
+        },
+        "pcie_gen_max": "4",
+        "pcie_gen_current": "4",
+        "link_width_max": "16x",
+        "link_width_current": "16x"
+      },
+      {
+        "index": 2,
+        "pci_bus_id": "00000000:09:00.0",
+        "product_name": "NVIDIA A10",
+        "uuid": "GPU-55555555-eeee-ffff-0000-666666666666",
+        "performance_state": "P5",
+        "gpu_current_temp": "85 C",
+        "power_draw": "148.00 W",
+        "power_limit": "150.00 W",
+        "fb_memory_usage": {
+          "total": "24576 MiB",
+          "used": "8192 MiB",
+          "free": "16384 MiB"
+        },
+        "pcie_gen_max": "4",
+        "pcie_gen_current": "4",
+        "link_width_max": "16x",
+        "link_width_current": "16x"
+      },
+      {
+        "index": 3,
+        "pci_bus_id": "00000000:0A:00.0",
+        "product_name": "NVIDIA A10",
+        "uuid": "GPU-77777777-1111-2222-3333-888888888888",
+        "performance_state": "P0",
+        "gpu_current_temp": "40 C",
+        "power_draw": "60.00 W",
+        "power_limit": "150.00 W",
+        "fb_memory_usage": {
+          "total": "24576 MiB",
+          "used": "256 MiB",
+          "free": "24320 MiB"
+        },
+        "pcie_gen_max": "4",
+        "pcie_gen_current": "4",
+        "link_width_max": "16x",
+        "link_width_current": "16x"
+      }
+    ]
   },
   "topology": {
     "gpu_list": [
@@ -167,231 +238,820 @@
       }
     },
     "link_types": {
+      "X": "Self",
       "NV": "NVLink",
       "PIX": "PCIe Bridge",
       "PXB": "PCIe Switch",
-      "SYS": "Cross-NUMA",
-      "X": "Self",
+      "PHB": "PCIe Host Bridge",
+      "NODE": "跨 NUMA（同节点）",
+      "SYS": "跨 NUMA / SMP",
       "N/A": "Unavailable"
-    }
+    },
+    "available": true
   },
   "health": {
-    "score": 80,
+    "score": 55,
+    "gpu_count": 4,
+    "summary": {
+      "error": 2,
+      "warn": 3,
+      "info": 5,
+      "ok": 16,
+      "na": 2
+    },
+    "coverage": {
+      "judged": 5,
+      "total": 6
+    },
+    "gpus": [
+      {
+        "index": 0,
+        "pci_bus_id": "00000000:07:00.0",
+        "product_name": "NVIDIA A10",
+        "score": 100,
+        "coverage": {
+          "judged": 6,
+          "total": 6
+        },
+        "checks": [
+          {
+            "level": "ok",
+            "item": "temp",
+            "msg": "温度正常: 46.0°C"
+          },
+          {
+            "level": "ok",
+            "item": "power",
+            "msg": "功耗正常: 75.2W / 150W (50%)"
+          },
+          {
+            "level": "ok",
+            "item": "ecc",
+            "msg": "ECC 无错误"
+          },
+          {
+            "level": "ok",
+            "item": "xid",
+            "msg": "内核日志无 Xid 记录"
+          },
+          {
+            "level": "ok",
+            "item": "retired",
+            "msg": "无待处理退休页"
+          },
+          {
+            "level": "ok",
+            "item": "pcie",
+            "msg": "PCIe 链路正常: Gen4 x16"
+          },
+          {
+            "level": "info",
+            "item": "pstate",
+            "msg": "P-State P0（功耗状态，不参与评分）"
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "pci_bus_id": "00000000:08:00.0",
+        "product_name": "NVIDIA A10",
+        "score": 90,
+        "coverage": {
+          "judged": 5,
+          "total": 6
+        },
+        "checks": [
+          {
+            "level": "warn",
+            "item": "temp",
+            "msg": "温度偏高: 78.0°C（阈值 75°C）"
+          },
+          {
+            "level": "ok",
+            "item": "power",
+            "msg": "功耗正常: 140.0W / 150W (93%)"
+          },
+          {
+            "level": "na",
+            "item": "ecc",
+            "msg": "ECC 无数据（vGPU / 不支持 ECC / 采集失败）"
+          },
+          {
+            "level": "warn",
+            "item": "xid",
+            "msg": "Xid 13 出现 1 次（图形/计算引擎异常，多为应用触发），非硬件故障但需关注"
+          },
+          {
+            "level": "ok",
+            "item": "retired",
+            "msg": "无待处理退休页"
+          },
+          {
+            "level": "ok",
+            "item": "pcie",
+            "msg": "PCIe 链路正常: Gen4 x16"
+          },
+          {
+            "level": "info",
+            "item": "pstate",
+            "msg": "P-State P2（功耗状态，不参与评分）"
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "pci_bus_id": "00000000:09:00.0",
+        "product_name": "NVIDIA A10",
+        "score": 55,
+        "coverage": {
+          "judged": 5,
+          "total": 6
+        },
+        "checks": [
+          {
+            "level": "error",
+            "item": "temp",
+            "msg": "温度过高: 85.0°C（阈值 82°C）"
+          },
+          {
+            "level": "info",
+            "item": "power",
+            "msg": "满载运行: 148.0W / 150W (99%)（正常，是否降频需结合 SM 时钟判断）"
+          },
+          {
+            "level": "warn",
+            "item": "ecc",
+            "msg": "ECC 不可纠正错误（历史累计）1，本次上电未复现，建议跟进 RMA"
+          },
+          {
+            "level": "error",
+            "item": "xid",
+            "msg": "Xid 79（GPU 掉卡，已从 PCIe 总线消失）出现 1 次，最近一次 Thu Aug 21 09:47:55 2026，需硬件排查"
+          },
+          {
+            "level": "ok",
+            "item": "retired",
+            "msg": "无待处理退休页"
+          },
+          {
+            "level": "ok",
+            "item": "pcie",
+            "msg": "PCIe 链路正常: Gen4 x16"
+          },
+          {
+            "level": "info",
+            "item": "pstate",
+            "msg": "P-State P5（功耗状态，不参与评分）"
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "pci_bus_id": "00000000:0A:00.0",
+        "product_name": "NVIDIA A10",
+        "score": 100,
+        "coverage": {
+          "judged": 5,
+          "total": 6
+        },
+        "checks": [
+          {
+            "level": "ok",
+            "item": "temp",
+            "msg": "温度正常: 40.0°C"
+          },
+          {
+            "level": "ok",
+            "item": "power",
+            "msg": "功耗正常: 60.0W / 150W (40%)"
+          },
+          {
+            "level": "na",
+            "item": "ecc",
+            "msg": "ECC 无数据（vGPU / 不支持 ECC / 采集失败）"
+          },
+          {
+            "level": "ok",
+            "item": "xid",
+            "msg": "内核日志无 Xid 记录"
+          },
+          {
+            "level": "ok",
+            "item": "retired",
+            "msg": "无待处理退休页"
+          },
+          {
+            "level": "ok",
+            "item": "pcie",
+            "msg": "PCIe 链路正常: Gen4 x16"
+          },
+          {
+            "level": "info",
+            "item": "pstate",
+            "msg": "P-State P0（功耗状态，不参与评分）"
+          }
+        ]
+      }
+    ],
     "checks": [
       {
         "level": "ok",
-        "msg": "温度正常: 46.0°C"
+        "item": "temp",
+        "msg": "温度正常: 46.0°C",
+        "gpu_index": 0
       },
       {
         "level": "ok",
-        "msg": "功耗正常: 75.2W / 150W (50%)"
+        "item": "power",
+        "msg": "功耗正常: 75.2W / 150W (50%)",
+        "gpu_index": 0
       },
       {
         "level": "ok",
-        "msg": "性能状态: P0（高性能）"
+        "item": "ecc",
+        "msg": "ECC 无错误",
+        "gpu_index": 0
+      },
+      {
+        "level": "ok",
+        "item": "xid",
+        "msg": "内核日志无 Xid 记录",
+        "gpu_index": 0
+      },
+      {
+        "level": "ok",
+        "item": "retired",
+        "msg": "无待处理退休页",
+        "gpu_index": 0
+      },
+      {
+        "level": "ok",
+        "item": "pcie",
+        "msg": "PCIe 链路正常: Gen4 x16",
+        "gpu_index": 0
+      },
+      {
+        "level": "info",
+        "item": "pstate",
+        "msg": "P-State P0（功耗状态，不参与评分）",
+        "gpu_index": 0
+      },
+      {
+        "level": "warn",
+        "item": "temp",
+        "msg": "温度偏高: 78.0°C（阈值 75°C）",
+        "gpu_index": 1
+      },
+      {
+        "level": "ok",
+        "item": "power",
+        "msg": "功耗正常: 140.0W / 150W (93%)",
+        "gpu_index": 1
+      },
+      {
+        "level": "na",
+        "item": "ecc",
+        "msg": "ECC 无数据（vGPU / 不支持 ECC / 采集失败）",
+        "gpu_index": 1
+      },
+      {
+        "level": "warn",
+        "item": "xid",
+        "msg": "Xid 13 出现 1 次（图形/计算引擎异常，多为应用触发），非硬件故障但需关注",
+        "gpu_index": 1
+      },
+      {
+        "level": "ok",
+        "item": "retired",
+        "msg": "无待处理退休页",
+        "gpu_index": 1
+      },
+      {
+        "level": "ok",
+        "item": "pcie",
+        "msg": "PCIe 链路正常: Gen4 x16",
+        "gpu_index": 1
+      },
+      {
+        "level": "info",
+        "item": "pstate",
+        "msg": "P-State P2（功耗状态，不参与评分）",
+        "gpu_index": 1
       },
       {
         "level": "error",
-        "msg": "ECC: 不可纠正错误 1（需立即处理）"
+        "item": "temp",
+        "msg": "温度过高: 85.0°C（阈值 82°C）",
+        "gpu_index": 2
+      },
+      {
+        "level": "info",
+        "item": "power",
+        "msg": "满载运行: 148.0W / 150W (99%)（正常，是否降频需结合 SM 时钟判断）",
+        "gpu_index": 2
+      },
+      {
+        "level": "warn",
+        "item": "ecc",
+        "msg": "ECC 不可纠正错误（历史累计）1，本次上电未复现，建议跟进 RMA",
+        "gpu_index": 2
+      },
+      {
+        "level": "error",
+        "item": "xid",
+        "msg": "Xid 79（GPU 掉卡，已从 PCIe 总线消失）出现 1 次，最近一次 Thu Aug 21 09:47:55 2026，需硬件排查",
+        "gpu_index": 2
+      },
+      {
+        "level": "ok",
+        "item": "retired",
+        "msg": "无待处理退休页",
+        "gpu_index": 2
+      },
+      {
+        "level": "ok",
+        "item": "pcie",
+        "msg": "PCIe 链路正常: Gen4 x16",
+        "gpu_index": 2
+      },
+      {
+        "level": "info",
+        "item": "pstate",
+        "msg": "P-State P5（功耗状态，不参与评分）",
+        "gpu_index": 2
+      },
+      {
+        "level": "ok",
+        "item": "temp",
+        "msg": "温度正常: 40.0°C",
+        "gpu_index": 3
+      },
+      {
+        "level": "ok",
+        "item": "power",
+        "msg": "功耗正常: 60.0W / 150W (40%)",
+        "gpu_index": 3
+      },
+      {
+        "level": "na",
+        "item": "ecc",
+        "msg": "ECC 无数据（vGPU / 不支持 ECC / 采集失败）",
+        "gpu_index": 3
+      },
+      {
+        "level": "ok",
+        "item": "xid",
+        "msg": "内核日志无 Xid 记录",
+        "gpu_index": 3
+      },
+      {
+        "level": "ok",
+        "item": "retired",
+        "msg": "无待处理退休页",
+        "gpu_index": 3
+      },
+      {
+        "level": "ok",
+        "item": "pcie",
+        "msg": "PCIe 链路正常: Gen4 x16",
+        "gpu_index": 3
+      },
+      {
+        "level": "info",
+        "item": "pstate",
+        "msg": "P-State P0（功耗状态，不参与评分）",
+        "gpu_index": 3
+      }
+    ],
+    "worst_gpu": {
+      "index": 2,
+      "pci_bus_id": "00000000:09:00.0"
+    },
+    "hostname": "gpu-node-01"
+  },
+  "ecc": {
+    "gpus": [
+      {
+        "pci_bus_id": "00000000:07:00.0",
+        "ecc_mode": "Enabled",
+        "volatile": {
+          "parsed": true,
+          "correctable": 0,
+          "uncorrectable": 0
+        },
+        "aggregate": {
+          "parsed": true,
+          "correctable": 0,
+          "uncorrectable": 0
+        }
+      },
+      {
+        "pci_bus_id": "00000000:09:00.0",
+        "ecc_mode": null,
+        "volatile": {
+          "parsed": false,
+          "correctable": 0,
+          "uncorrectable": 0
+        },
+        "aggregate": {
+          "parsed": true,
+          "correctable": 3,
+          "uncorrectable": 1
+        }
       }
     ]
   },
   "system": {
-    "kernel": "Linux gpu-node-01 5.15.0-78-generic #85-Ubuntu SMP x86_64 GNU/Linux\nPRETTY_NAME=\"Ubuntu 22.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.3 LTS (Jammy Jellyfish)\"\n\n======== DMI / BIOS 信息 ======\nSystem Information\n    Manufacturer: Supermicro\n    Product Name: AS-4124GS-TNR\n    Serial Number: S12345678\n    BIOS Version: 2.4\n",
+    "kernel": "Linux gpu-node-01 5.15.0-78-generic #85-Ubuntu SMP x86_64 GNU/Linux\nPRETTY_NAME=\"Ubuntu 22.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.3 LTS (Jammy Jellyfish)\"\n\n======== DMI / BIOS 信息 ======\nSystem Information\n    Manufacturer: Supermicro\n    Product Name: AS-4124GS-TNR\n    Serial Number: S12345678\n    BIOS Version: 2.4",
+    "dmi": null,
     "pci_devices": "07:00.0 3D controller: NVIDIA Corporation GA102GL [A10] (rev a1)\n08:00.0 3D controller: NVIDIA Corporation GA102GL [A10] (rev a1)\n09:00.0 3D controller: NVIDIA Corporation GA102GL [A10] (rev a1)\n0a:00.0 3D controller: NVIDIA Corporation GA102GL [A10] (rev a1)\n",
-    "ecc": "==============NVSMI ECC LOG==============\n\nGPU 00000000:07:00.0\n    ECC Mode\n        Current                         : Enabled\n        Pending                         : Enabled\n    Volatile\n        Single Bit\n            Device Memory               : 0\n        Double Bit\n            Device Memory               : 0\n    Aggregate\n        Single Bit\n            Device Memory               : 0\n        Double Bit\n            Device Memory               : 0\n\nGPU 00000000:09:00.0\n    Aggregate\n        Single Bit\n            Device Memory               : 3\n        Double Bit\n            Device Memory               : 1\n"
+    "ecc_raw": "==============NVSMI ECC LOG==============\n\nGPU 00000000:07:00.0\n    ECC Mode\n        Current                         : Enabled\n        Pending                         : Enabled\n    Volatile\n        Single Bit\n            Device Memory               : 0\n        Double Bit\n            Device Memory               : 0\n    Aggregate\n        Single Bit\n            Device Memory               : 0\n        Double Bit\n            Device Memory               : 0\n\nGPU 00000000:09:00.0\n    Aggregate\n        Single Bit\n            Device Memory               : 3\n        Double Bit\n            Device Memory               : 1\n",
+    "xid": "[Thu Aug 21 09:32:11 2026] NVRM: Xid (PCI:0000:08:00): 13, pid=41233, Graphics SM Warp Exception on (GPC 0, TPC 2, SM 3)\n[Thu Aug 21 09:47:55 2026] NVRM: Xid (PCI:0000:09:00): 79, pid=51892, GPU has fallen off the bus.\n[Thu Aug 21 09:47:56 2026] NVRM: GPU at PCI:0000:09:00: GPU-55555555-eeee-ffff-0000-666666666666\n"
   }
 };
-    </script>
+</script>
 
-    <script>
-    // 用JavaScript动态填充数据
-    document.getElementById('report_time').textContent = new Date().toLocaleString();
+<script>
+(function () {
+    'use strict';
 
-    function safe(v) { return (v === null || v === undefined || v === 'N/A' || v === '[N/A]') ? 'N/A' : v; }
-    function statusClass(level) {
-        return { ok: 'status-ok', warn: 'status-warn', error: 'status-error', na: 'status-na' }[level] || 'status-na';
+    if (typeof REPORT_DATA === 'undefined') {
+        document.getElementById('content').innerHTML =
+            '<div class="alert alert-warning">这是一个未渲染的模板文件。请运行 <code>python3 run_probe.py</code> '
+          + '生成报告，或直接打开仓库里的 <code>examples/demo_report.html</code> 查看效果。</div>';
+        return;
     }
 
-    function renderBasicInfo() {
-        var gpus = REPORT_DATA.gpus || [];
-        var detail = REPORT_DATA.detail || {};
-        var html = '<div class="card"><div class="card-body">'
-                 + '<h2 class="h4">GPU 基本信息</h2>'
-                 + '<table class="table table-bordered align-middle">'
-                 + '<thead class="table-light"><tr>'
-                 + '<th>#</th><th>型号</th><th>UUID</th><th>显存总量</th><th>驱动版本</th><th>CUDA 版本</th>'
-                 + '<th>PCIe 代数</th><th>Link Width</th><th>P-State</th>'
-                 + '</tr></thead><tbody>';
-        if (gpus.length === 0) {
-            html += '<tr><td colspan="9" class="text-center text-muted">无 GPU 信息</td></tr>';
-        }
-        gpus.forEach(function(g, i) {
-            html += '<tr>'
-                  + '<td>' + i + '</td>'
-                  + '<td>' + safe(g.name) + '</td>'
-                  + '<td><code>' + safe(g.uuid) + '</code></td>'
-                  + '<td>' + safe(g['memory.total']) + '</td>'
-                  + '<td>' + safe(detail.driver_version) + '</td>'
-                  + '<td>' + safe(detail.cuda_version) + '</td>'
-                  + '<td>' + safe(detail.pcie_generation) + '</td>'
-                  + '<td>' + safe(detail.link_width) + '</td>'
-                  + '<td>' + safe(detail.performance_state) + '</td>'
-                  + '</tr>';
+    var DATA = REPORT_DATA || {};
+    var LEVEL = {
+        error: ['danger', 'ERROR'],
+        warn: ['warning', 'WARN'],
+        ok: ['success', 'OK'],
+        info: ['info', 'INFO'],
+        na: ['secondary', 'N/A']
+    };
+
+    function isNA(v) {
+        return v === null || v === undefined || v === '' || /^\[?n\/a\]?$/i.test(String(v).trim());
+    }
+
+    function esc(v) {
+        return String(v).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
-        html += '</tbody></table>';
-
-        // 显存使用详情
-        var fb = detail.fb_memory_usage || {};
-        if (fb.total || fb.used || fb.free) {
-            html += '<h3 class="h6 mt-3">显存使用 (FB Memory Usage)</h3>'
-                  + '<dl class="kv-list row">'
-                  + '<dt>Total</dt><dd>' + safe(fb.total) + '</dd>'
-                  + '<dt>Used</dt><dd>' + safe(fb.used) + '</dd>'
-                  + '<dt>Free</dt><dd>' + safe(fb.free) + '</dd>'
-                  + '</dl>';
-        }
-        html += '</div></div>';
-        return html;
     }
 
-    function renderHealth() {
-        var health = REPORT_DATA.health || {};
-        var score = health.score;
-        var checks = health.checks || [];
+    function show(v) {
+        return isNA(v) ? '<span class="cell-na">N/A</span>' : esc(v);
+    }
 
-        var scoreColor = score >= 90 ? '#52c41a' : score >= 70 ? '#faad14' : '#ff4d4f';
-        var html = '<div class="card"><div class="card-body">'
-                 + '<h2 class="h4">健康检查</h2>'
-                 + '<div class="d-flex align-items-center mb-3">'
-                 + '<div class="score-circle me-4" style="color:' + scoreColor + '">' + (score === null || score === undefined ? 'N/A' : score) + '</div>'
-                 + '<div class="text-muted">健康评分 (0-100)</div>'
-                 + '</div>';
+    function scoreCls(score) {
+        if (isNA(score)) return 'cell-na';
+        if (score >= 90) return 'cell-ok';
+        if (score >= 70) return 'cell-warn';
+        return 'cell-error';
+    }
 
-        if (checks.length === 0) {
-            html += '<p class="text-muted">无检查项</p>';
-        } else {
-            html += '<ul class="list-group">';
-            checks.forEach(function(c) {
-                html += '<li class="list-group-item d-flex justify-content-between align-items-center">'
-                      + '<span>' + c.msg + '</span>'
-                      + '<span class="' + statusClass(c.level) + '"><strong>' + c.level.toUpperCase() + '</strong></span>'
-                      + '</li>';
+    function pct(used, total) {
+        var u = parseFloat(used), t = parseFloat(total);
+        if (isNaN(u) || !t) return '-';
+        return (u / t * 100).toFixed(1) + '%';
+    }
+
+    function num(v) {
+        if (isNA(v)) return NaN;
+        var m = String(v).match(/-?\d+(?:\.\d+)?/);
+        return m ? parseFloat(m[0]) : NaN;
+    }
+
+    function detailGpus() {
+        var d = DATA.detail || {};
+        return (d.gpus && d.gpus.length) ? d.gpus : (DATA.gpus || []);
+    }
+
+    function eccOf(busId) {
+        var list = (DATA.ecc && DATA.ecc.gpus) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].pci_bus_id === busId) return list[i];
+        }
+        return null;
+    }
+
+    function healthOf(index) {
+        var list = (DATA.health && DATA.health.gpus) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].index === index) return list[i];
+        }
+        return null;
+    }
+
+    // ---------- 顶部 KPI ----------
+    function renderKpi() {
+        var health = DATA.health || {};
+        var gpus = detailGpus();
+        var summary = health.summary || {};
+        var issues = (summary.error || 0) + (summary.warn || 0);
+        var detail = DATA.detail || {};
+
+        var cards = [
+            { label: 'GPU 数量', value: gpus.length, unit: '张', cls: '' },
+            { label: '异常项（error + warn）', value: issues, unit: '项',
+              cls: (summary.error ? 'cell-error' : (issues ? 'cell-warn' : 'cell-ok')) },
+            { label: '整机健康分（取最差卡）',
+              value: isNA(health.score) ? 'N/A' : health.score, unit: isNA(health.score) ? '' : '/ 100',
+              cls: scoreCls(health.score) },
+            { label: '驱动 / CUDA', value: isNA(detail.driver_version) ? 'N/A' : esc(detail.driver_version),
+              unit: isNA(detail.cuda_version) ? '' : ' CUDA ' + esc(detail.cuda_version), cls: '' }
+        ];
+
+        var html = '';
+        cards.forEach(function (c) {
+            html += '<div class="col-6 col-lg-3"><div class="kpi">'
+                 + '<div class="label">' + c.label + '</div>'
+                 + '<div class="value ' + c.cls + '">' + c.value
+                 + '<span class="unit">' + c.unit + '</span></div>'
+                 + '</div></div>';
+        });
+        document.getElementById('kpi-row').innerHTML = html;
+    }
+
+    // ---------- 异常汇总：运维真正要看的只有这一段 ----------
+    function renderAlerts() {
+        var health = DATA.health || {};
+        var rows = [];
+
+        (health.gpus || []).forEach(function (g) {
+            (g.checks || []).forEach(function (c) {
+                if (c.level === 'error' || c.level === 'warn') {
+                    rows.push({ gpu: g, check: c });
+                }
             });
-            html += '</ul>';
+        });
+
+        var html = '<div class="card"><div class="card-body"><h2>异常汇总</h2>';
+
+        if (!rows.length) {
+            var allNA = (health.gpus || []).every(function (g) {
+                return (g.checks || []).every(function (c) { return c.level === 'na'; });
+            });
+            html += allNA
+                ? '<div class="text-muted">所有指标均为 N/A（vGPU 环境中温度 / 功耗 / ECC 通常不可读），未做判定。</div>'
+                : '<div class="cell-ok">未发现异常项。</div>';
+        } else {
+            rows.sort(function (a, b) {
+                var rank = { error: 0, warn: 1 };
+                var d = rank[a.check.level] - rank[b.check.level];
+                return d !== 0 ? d : (a.gpu.index - b.gpu.index);
+            });
+            html += '<table class="table table-sm align-middle mb-0"><thead><tr>'
+                 + '<th style="width:90px">级别</th><th style="width:110px">GPU</th><th>说明</th>'
+                 + '</tr></thead><tbody>';
+            rows.forEach(function (r) {
+                var meta = LEVEL[r.check.level] || LEVEL.na;
+                html += '<tr>'
+                     + '<td><span class="badge bg-' + meta[0] + '">' + meta[1] + '</span></td>'
+                     + '<td>GPU' + esc(r.gpu.index) + ' <span class="mono">'
+                     + (isNA(r.gpu.pci_bus_id) ? '' : esc(r.gpu.pci_bus_id)) + '</span></td>'
+                     + '<td>' + esc(r.check.msg) + '</td>'
+                     + '</tr>';
+            });
+            html += '</tbody></table>';
         }
         html += '</div></div>';
         return html;
     }
 
-    // 用ECharts绘制拓扑图
-    // 多卡拓扑图的核心是显示GPU之间的连接关系，ECharts的关系图（graph）可以很好地展示
-    function initTopologyChart(domId, topoData) {
-        var chart = echarts.init(document.getElementById(domId));
+    // ---------- GPU 明细表 ----------
+    function renderGpuTable() {
+        var gpus = detailGpus();
+        var html = '<div class="card"><div class="card-body"><h2>GPU 明细</h2>'
+                 + '<div class="table-responsive"><table class="table table-sm align-middle mb-0">'
+                 + '<thead><tr>'
+                 + '<th>#</th><th>型号</th><th>温度</th><th>功耗 / 上限</th><th>P-State</th>'
+                 + '<th>PCIe（当前 / 最大）</th><th>显存 已用 / 总量</th><th>ECC 累计（可纠 / 不可纠）</th><th>健康分</th>'
+                 + '</tr></thead><tbody>';
 
-        if (!topoData || !topoData.matrix) {
-            document.getElementById(domId).innerHTML = '<div class="text-muted p-4 text-center">无拓扑数据</div>';
+        if (!gpus.length) {
+            html += '<tr><td colspan="9" class="text-center text-muted py-4">无 GPU 数据</td></tr>';
+        }
+
+        gpus.forEach(function (g) {
+            var fb = g.fb_memory_usage || {};
+            var ecc = eccOf(g.pci_bus_id);
+            var health = healthOf(g.index);
+            var score = health ? health.score : null;
+
+            var temp = num(g.gpu_current_temp);
+            var tempCls = isNaN(temp) ? 'cell-na' : (temp > 82 ? 'cell-error' : (temp > 75 ? 'cell-warn' : 'cell-ok'));
+
+            var draw = num(g.power_draw), limit = num(g.power_limit);
+            var ratio = (!isNaN(draw) && limit) ? draw / limit : NaN;
+            var powerCls = isNaN(ratio) ? 'cell-na' : (ratio > 0.9 ? 'cell-error' : (ratio > 0.8 ? 'cell-warn' : 'cell-ok'));
+
+            var genMax = g.pcie_gen_max, genCur = g.pcie_gen_current;
+            var wMax = g.link_width_max, wCur = g.link_width_current;
+            var linkDegraded = (num(genCur) < num(genMax)) || (num(wCur) < num(wMax));
+            var linkText = (isNA(genCur) ? '-' : 'Gen' + esc(genCur)) + ' ' + (isNA(wCur) ? '' : 'x' + esc(wCur));
+
+            var eccText = '<span class="cell-na">N/A</span>';
+            if (ecc && (ecc.aggregate || {}).parsed) {
+                var agg = ecc.aggregate, vol = ecc.volatile || {};
+                var bad = (vol.uncorrectable > 0);
+                eccText = '<span class="' + (bad ? 'cell-error' : (agg.uncorrectable > 0 ? 'cell-warn' : 'cell-ok')) + '">'
+                        + agg.correctable + ' / ' + agg.uncorrectable + '</span>';
+            }
+
+            html += '<tr>'
+                 + '<td>' + esc(g.index) + '</td>'
+                 + '<td>' + show(g.product_name) + '</td>'
+                 + '<td class="' + tempCls + '">' + (isNaN(temp) ? 'N/A' : temp.toFixed(0) + '°C') + '</td>'
+                 + '<td class="' + powerCls + '">' + (isNaN(draw) ? 'N/A'
+                     : draw.toFixed(1) + ' / ' + limit.toFixed(0) + ' W (' + (ratio * 100).toFixed(0) + '%)') + '</td>'
+                 + '<td>' + show(g.performance_state) + '</td>'
+                 + '<td class="' + (linkDegraded ? 'cell-warn' : '') + '">' + linkText
+                     + (linkDegraded ? ' <span class="cell-warn">↓</span>' : '') + '</td>'
+                 + '<td>' + (isNA(fb.used) ? 'N/A' : esc(fb.used) + ' / ' + esc(fb.total)
+                     + ' <span class="text-muted">(' + pct(fb.used, fb.total) + ')</span>') + '</td>'
+                 + '<td>' + eccText + '</td>'
+                 + '<td class="' + scoreCls(score) + '"><strong>' + (isNA(score) ? 'N/A' : esc(score)) + '</strong></td>'
+                 + '</tr>';
+        });
+
+        html += '</tbody></table></div></div></div>';
+        return html;
+    }
+
+    // ---------- 逐卡检查详情 ----------
+    function renderChecks() {
+        var health = DATA.health || {};
+        var gpus = health.gpus || [];
+        var html = '<div class="card"><div class="card-body"><h2>逐卡检查详情</h2>';
+
+        if (!gpus.length) {
+            html += '<div class="text-muted">无检查结果。</div></div></div>';
+            return html;
+        }
+
+        gpus.forEach(function (g) {
+            var score = isNA(g.score) ? 'N/A' : g.score;
+            var cov = g.coverage || { judged: 0, total: 0 };
+            var worst = 'ok';
+            (g.checks || []).forEach(function (c) {
+                if (c.level === 'error') worst = 'error';
+                else if (c.level === 'warn' && worst !== 'error') worst = 'warn';
+            });
+            var meta = LEVEL[worst];
+
+            html += '<div class="border rounded-3 mb-3">'
+                 + '<div class="d-flex align-items-center px-3 py-2 border-bottom bg-light">'
+                 + '<span class="badge bg-' + meta[0] + ' me-2">&nbsp;</span>'
+                 + '<strong>GPU' + esc(g.index) + '</strong>'
+                 + '<span class="mono ms-2">' + (isNA(g.pci_bus_id) ? '' : esc(g.pci_bus_id)) + '</span>'
+                 + '<span class="ms-3 text-muted">' + show(g.product_name) + '</span>'
+                 + '<span class="ms-auto text-muted" style="font-size:12px">有效指标 '
+                 + cov.judged + '/' + cov.total + '</span>'
+                 + '<span class="ms-3 ' + scoreCls(g.score) + '"><strong>' + score + ' / 100</strong></span>'
+                 + '</div>'
+                 + '<table class="table table-sm mb-0"><tbody>';
+
+            (g.checks || []).forEach(function (c) {
+                var m = LEVEL[c.level] || LEVEL.na;
+                html += '<tr><td style="width:90px"><span class="badge bg-' + m[0] + '">' + m[1] + '</span></td>'
+                     + '<td>' + esc(c.msg) + '</td></tr>';
+            });
+
+            html += '</tbody></table></div>';
+        });
+        html += '</div></div>';
+        return html;
+    }
+
+    // ---------- 拓扑 ----------
+    function renderTopology() {
+        var topo = DATA.topology || {};
+        var matrix = topo.matrix || {};
+        var names = Object.keys(matrix);
+
+        var html = '<div class="card"><div class="card-body"><h2>GPU 互联拓扑</h2>';
+
+        if (!names.length) {
+            html += '<div class="text-muted">无拓扑数据。</div></div></div>';
+            return html;
+        }
+
+        html += '<div id="topology-chart" style="height:380px;margin-bottom:16px"></div>';
+        html += '<div class="table-responsive"><table class="table table-sm table-bordered matrix mb-0"><thead><tr><th></th>';
+        names.forEach(function (n) { html += '<th>' + esc(n) + '</th>'; });
+        html += '<th>CPU Affinity</th><th>NUMA</th></tr></thead><tbody>';
+
+        names.forEach(function (src) {
+            var node = matrix[src] || {};
+            html += '<tr><th>' + esc(src) + '</th>';
+            names.forEach(function (dst) {
+                var cell = (node.connections || {})[dst] || '-';
+                var cls = cell === 'X' ? 'cell-na'
+                        : (/^NV/.test(cell) ? 'cell-ok'
+                        : (/^(PIX|PXB|PHB)$/.test(cell) ? 'cell-warn' : 'cell-error'));
+                html += '<td class="' + cls + '">' + esc(cell) + '</td>';
+            });
+            html += '<td class="mono">' + show(node.cpu_affinity) + '</td>'
+                 +  '<td class="mono">' + show(node.numa_affinity) + '</td></tr>';
+        });
+
+        html += '</tbody></table></div>'
+             + '<div class="legend mt-3">'
+             + '<span><span class="dot" style="background:#389e0d"></span>NVLink</span>'
+             + '<span><span class="dot" style="background:#d48806"></span>PCIe Bridge / Switch</span>'
+             + '<span><span class="dot" style="background:#cf1322"></span>跨 NUMA（SYS）</span>'
+             + '</div></div></div>';
+        return html;
+    }
+
+    function initChart() {
+        var dom = document.getElementById('topology-chart');
+        if (!dom) return;
+        if (typeof echarts === 'undefined') {
+            dom.innerHTML = '<div class="alert alert-secondary mb-0">图表库未加载（离线环境需本地引入 ECharts），'
+                          + '下方拓扑矩阵表格包含全部信息。</div>';
             return;
         }
 
-        // 构建节点（GPU）
-        var nodes = [];
-        var links = [];
-        var gpuNames = Object.keys(topoData.matrix);
-
-        gpuNames.forEach(function(name, idx) {
-            nodes.push({
-                id: name,
-                name: name,
-                symbolSize: 50,
-                itemStyle: { color: '#1890ff' }
-            });
+        var topo = DATA.topology || {};
+        var matrix = topo.matrix || {};
+        var names = Object.keys(matrix);
+        var nodes = names.map(function (n) {
+            return { id: n, name: n, symbolSize: 46, itemStyle: { color: '#378add' } };
         });
 
-        // 构建连线（根据拓扑矩阵）
-        // 示例：如果矩阵中显示NV1，则连一条粗线
-        // topoData中的值：'X'=自身, 'NV#'=NVLink, 'PIX'=PCIe桥接, 'SYS'=跨NUMA
-        var linkStyle = {
-            'NV':    { color: '#722ed1', width: 4, label: 'NVLink' },
-            'PIX':   { color: '#13c2c2', width: 3, label: 'PIX' },
-            'PXB':   { color: '#1890ff', width: 2, label: 'PXB' },
-            'SYS':   { color: '#fa8c16', width: 2, label: 'SYS' },
-            'PHB':   { color: '#8c8c8c', width: 1, label: 'PHB' },
+        var palette = {
+            NV: { color: '#639922', width: 4, label: 'NVLink' },
+            PIX: { color: '#378add', width: 2.5, label: 'PIX' },
+            PXB: { color: '#378add', width: 2, label: 'PXB' },
+            PHB: { color: '#888780', width: 2, label: 'PHB' },
+            NODE: { color: '#ba7517', width: 1.5, label: 'NODE' },
+            SYS: { color: '#e24b4a', width: 1.5, label: 'SYS' }
         };
 
-        gpuNames.forEach(function(src) {
-            var conns = topoData.matrix[src].connections;
-            gpuNames.forEach(function(dst) {
-                if (src === dst) return; // 跳过对角线
+        var links = [];
+        names.forEach(function (src) {
+            var conns = (matrix[src] || {}).connections || {};
+            Object.keys(conns).forEach(function (dst) {
+                if (src === dst || src > dst) return;
                 var cell = conns[dst];
                 if (!cell || cell === 'N/A' || cell === 'X') return;
-                // 归类：NV12 -> NV
-                var prefix = cell.match(/^[A-Za-z]+/);
-                var key = prefix ? prefix[0] : cell;
-                var style = linkStyle[key] || { color: '#8c8c8c', width: 1, label: cell };
+                var prefix = (cell.match(/^[A-Za-z]+/) || [cell])[0];
+                var style = palette[prefix] || { color: '#b4b2a9', width: 1, label: cell };
                 links.push({
-                    source: src,
-                    target: dst,
+                    source: src, target: dst,
                     value: style.label + ' (' + cell + ')',
-                    lineStyle: { color: style.color, width: style.width, curveness: 0.2 }
+                    lineStyle: { color: style.color, width: style.width, curveness: 0.15 }
                 });
             });
         });
 
-        var option = {
-            title: { text: 'GPU互联拓扑' },
+        var chart = echarts.init(dom);
+        chart.setOption({
+            tooltip: { formatter: '{a}<br/>{b}' },
             series: [{
-                type: 'graph',
-                layout: 'force',
-                data: nodes,
-                links: links,
-                roam: true,
-                label: { show: true, position: 'right' },
-                lineStyle: { color: 'source', curveness: 0.3 },
-                force: { repulsion: 200, edgeLength: [80, 200] }
+                type: 'graph', layout: 'circular', data: nodes, links: links, roam: true,
+                label: { show: true, position: 'right', color: '#262626' },
+                edgeLabel: { show: links.length <= 12, formatter: function (p) { return p.data.value; }, fontSize: 10 },
+                force: { repulsion: 240, edgeLength: [90, 180] }
             }]
-        };
-
-        chart.setOption(option);
-        window.addEventListener('resize', function() { chart.resize(); });
+        });
+        window.addEventListener('resize', function () { chart.resize(); });
     }
 
-    function renderTopology() {
-        var html = '<div class="card"><div class="card-body">'
-                 + '<h2 class="h4">GPU 互联拓扑</h2>'
-                 + '<div id="topology_chart" style="height:420px;"></div>'
-                 + '</div></div>';
-        setTimeout(function() {
-            if (typeof initTopologyChart === 'function' && REPORT_DATA.topology) {
-                initTopologyChart('topology_chart', REPORT_DATA.topology);
-            }
-        }, 100);
-        return html;
-    }
-
-    // 系统信息 + PCIe 设备
+    // ---------- 系统信息 ----------
     function renderSystem() {
-        var sys = REPORT_DATA.system || {};
-        var html = '<div class="card"><div class="card-body">'
-                 + '<h2 class="h4">系统信息</h2>'
-                 + '<dl class="kv-list">'
-                 + '<dt>uname / OS</dt><dd><pre class="mb-0">' + safe(sys.kernel) + '</pre></dd>'
-                 + '<dt>PCIe 设备</dt><dd><pre class="mb-0">' + safe(sys.pci_devices) + '</pre></dd>'
-                 + '<dt>ECC 错误</dt><dd><pre class="mb-0">' + safe(sys.ecc) + '</pre></dd>'
-                 + '</dl></div></div>';
+        var sys = DATA.system || {};
+        var html = '<div class="card"><div class="card-body"><h2>系统信息</h2><dl class="row mb-0">';
+
+        [['uname / OS', sys.kernel], ['PCIe 设备（lspci）', sys.pci_devices],
+         ['DMI / BIOS', sys.dmi], ['Xid 事件（内核日志）', sys.xid],
+         ['ECC 原始输出', sys.ecc_raw]].forEach(function (item) {
+            html += '<dt class="col-sm-3 text-muted fw-normal">' + item[0] + '</dt>'
+                 + '<dd class="col-sm-9"><pre class="sys">'
+                 + (isNA(item[1]) ? 'N/A' : esc(item[1])) + '</pre></dd>';
+        });
+
+        html += '</dl></div></div>';
         return html;
     }
 
-    // 渲染全部内容
-    (function() {
-        var content = document.getElementById('content');
-        var parts = [];
-        parts.push(renderBasicInfo());
-        parts.push(renderHealth());
-        parts.push(renderTopology());
-        parts.push(renderSystem());
-        content.innerHTML = parts.join('');
-    })();
-    </script>
+    // ---------- 渲染 ----------
+    var meta = DATA.meta || {};
+    document.getElementById('meta-generated').textContent = meta.generated_at || '-';
+    document.getElementById('meta-collected').textContent = meta.collect_time || '-';
+    document.getElementById('meta-host').textContent = meta.hostname || '-';
+    document.getElementById('meta-version').textContent = meta.tool_version || '-';
+
+    renderKpi();
+    document.getElementById('content').innerHTML =
+        renderAlerts() + renderGpuTable() + renderChecks() + renderTopology() + renderSystem();
+
+    initChart();
+})();
+</script>
 </body>
 </html>

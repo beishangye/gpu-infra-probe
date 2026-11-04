@@ -1,102 +1,110 @@
 #!/usr/bin/env python3
-# gpu-infra-probe 阶段2：解析层
-# 解析 nvidia-smi topo -m 输出的拓扑矩阵，输出为 JSON 供可视化使用
+# gpu-infra-probe 解析层：nvidia-smi topo -m 拓扑矩阵
 
 import re
+import sys
 import json
 from pathlib import Path
 
-# 拓扑矩阵中的连接类型含义（与 test.txt 任务3.2 一致）
+DATA_DIR = Path(__file__).resolve().parent / "data"
+
+# 拓扑矩阵单元格含义
 LINK_TYPE_MAP = {
-    'NV': 'NVLink',     # NV# = NVLink
+    'X': 'Self',
+    'NV': 'NVLink',
     'PIX': 'PCIe Bridge',
     'PXB': 'PCIe Switch',
-    'SYS': 'Cross-NUMA',
-    'X': 'Self',        # 对角线
+    'PHB': 'PCIe Host Bridge',
+    'NODE': '跨 NUMA（同节点）',
+    'SYS': '跨 NUMA / SMP',
     'N/A': 'Unavailable',
 }
 
 
-def parse_topo(txt_path):
-    """解析nvidia-smi topo -m输出的拓扑矩阵"""
-    with open(txt_path, 'r', encoding='utf-8') as f:
-        lines = f.readlines()
+def empty_topo():
+    """没有拓扑数据时的空结构（无 GPU / vGPU / 采集失败）"""
+    return {'gpu_list': [], 'matrix': {}, 'link_types': LINK_TYPE_MAP, 'available': False}
 
-    # 找到矩阵开始的行（包含 GPU0 表头的那一行）
+
+def parse_topo(txt_path):
+    """解析 nvidia-smi topo -m 输出，返回 {'gpu_list','matrix','link_types','available'}"""
+    lines = Path(txt_path).read_text(encoding='utf-8', errors='replace').splitlines()
+
+    # 矩阵从包含 GPU0 表头的那一行开始
     start = None
     for i, line in enumerate(lines):
         if line.strip().startswith('GPU0'):
             start = i
             break
-
     if start is None:
-        return None
+        # 没有矩阵不代表出错：单卡、vGPU 或本机没有 nvidia-smi 时都可能没有
+        return empty_topo()
 
-    # 表头行：GPU0  GPU1  GPU2 ... CPU Affinity  NUMA Affinity
-    header = lines[start].strip().split()
+    header = lines[start].split()
     gpu_columns = [h for h in header if re.match(r'^GPU\d+$', h)]
 
-    # 解析矩阵行（简化的解析）
-    topo_data = {}
     rows = []
     for line in lines[start + 1:]:
-        parts = line.strip().split()
+        parts = line.split()
         if parts and re.match(r'^GPU\d+$', parts[0]):
             rows.append(parts)
-        # 一旦遇到非矩阵行（如 Legend），就停止
         elif rows and not line.strip():
+            # 空行之后是 Legend，矩阵结束
             break
 
-    # rows[i][0] = GPUi, rows[i][1:1+N] = 到 GPU0..GPUN 的连接类型
+    matrix = {}
     for row in rows:
         gpu_id = row[0]
         connections = {}
         for j, target in enumerate(gpu_columns):
-            cell = row[j + 1] if j + 1 < len(row) else 'N/A'
             if gpu_id == target:
-                connections[target] = 'X'  # 对角线
+                connections[target] = 'X'
             else:
-                connections[target] = cell
-        # CPU Affinity / NUMA Affinity 是最后两列
-        cpu_affinity = row[1 + len(gpu_columns)] if 1 + len(gpu_columns) < len(row) else None
-        numa_affinity = row[2 + len(gpu_columns)] if 2 + len(gpu_columns) < len(row) else None
-        topo_data[gpu_id] = {
+                connections[target] = row[j + 1] if j + 1 < len(row) else 'N/A'
+        base = 1 + len(gpu_columns)
+        matrix[gpu_id] = {
             'connections': connections,
-            'cpu_affinity': cpu_affinity,
-            'numa_affinity': numa_affinity,
+            'cpu_affinity': row[base] if base < len(row) else None,
+            'numa_affinity': row[base + 1] if base + 1 < len(row) else None,
         }
 
     return {
         'gpu_list': gpu_columns,
-        'matrix': topo_data,
+        'matrix': matrix,
         'link_types': LINK_TYPE_MAP,
+        'available': bool(matrix),
     }
 
 
-def main():
-    data_dir = Path("./data")
-    files = sorted(data_dir.glob("topology_*.txt"), reverse=True)
-    if not files:
-        print("未找到 topology_*.txt 文件")
-        return
+def find_latest(data_dir, pattern):
+    files = sorted(Path(data_dir).glob(pattern), reverse=True)
+    return files[0] if files else None
 
-    topo = parse_topo(files[0])
-    if not topo:
-        print("拓扑矩阵解析失败")
-        return
 
-    out_path = Path("./data/gpu_topology.json")
+def main(data_dir=None):
+    """读取最新 topology_*.txt，写出 data/gpu_topology.json"""
+    data_dir = Path(data_dir) if data_dir else DATA_DIR
+
+    latest = find_latest(data_dir, 'topology_*.txt')
+    if not latest:
+        print(f'[ERROR] 未找到 topology_*.txt（目录：{data_dir}），请先执行 collect.sh')
+        return False
+
+    topo = parse_topo(latest)
+    if not topo.get('matrix'):
+        print('[WARN] 拓扑矩阵为空（单卡 / vGPU / 未采集到），报告中将不显示拓扑图')
+
+    out_path = data_dir / 'gpu_topology.json'
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(topo, f, indent=2, ensure_ascii=False)
 
-    gpu_count = len(topo.get('gpu_list', []))
-    print(f"拓扑解析完成，共 {gpu_count} 张 GPU")
-    for gpu_id, data in topo.get('matrix', {}).items():
-        conns = data['connections']
-        non_self = [f"{k}={v}" for k, v in conns.items() if v != 'X']
-        print(f"  - {gpu_id}: {', '.join(non_self) if non_self else '单卡/无互联'}")
-    print(f"  -> JSON 已写出: {out_path}")
+    print(f"拓扑解析完成，共 {len(topo['gpu_list'])} 张 GPU")
+    for gpu_id, data in topo['matrix'].items():
+        peers = [f'{k}={v}' for k, v in data['connections'].items() if v != 'X']
+        print(f"  - {gpu_id}: {', '.join(peers) if peers else '单卡 / 无互联'}")
+    print(f'  -> JSON 已写出: {out_path}')
+    return True
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    sys.exit(0 if main() else 1)

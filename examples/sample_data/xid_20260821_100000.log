@@ -1,0 +1,3 @@
+[Thu Aug 21 09:32:11 2026] NVRM: Xid (PCI:0000:08:00): 13, pid=41233, Graphics SM Warp Exception on (GPC 0, TPC 2, SM 3)
+[Thu Aug 21 09:47:55 2026] NVRM: Xid (PCI:0000:09:00): 79, pid=51892, GPU has fallen off the bus.
+[Thu Aug 21 09:47:56 2026] NVRM: GPU at PCI:0000:09:00: GPU-55555555-eeee-ffff-0000-666666666666
