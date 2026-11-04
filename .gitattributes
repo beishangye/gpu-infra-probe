@@ -1,0 +1,9 @@
+# 统一换行符：Shell 脚本带 CRLF 在 Linux 上会报 "bad interpreter: /bin/bash^M"
+* text=auto
+*.sh   text eol=lf
+*.py   text eol=lf
+*.yml  text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.html text eol=lf
+*.png  binary

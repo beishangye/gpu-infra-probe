@@ -1,12 +1,16 @@
 # 运行时产物
 # 只排除带时间戳的报告 (report_YYYYMMDD_HHMMSS.html)，保留 report_template.html
 data/
-report_[0-9]*.html
+report_2*.html
+.tmp_test/
+report_ci.html
 
 # Python
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 .env
@@ -19,3 +23,6 @@ venv/
 .idea/
 *.swp
 .DS_Store
+
+# 本地工具状态（Agent 记忆等），不入库
+.workbuddy/
