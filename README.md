@@ -1,137 +1,192 @@
 # gpu-infra-probe
 
-> GPU 数据中心资产自动巡检工具 + HTML 可视化报告
->
-> 一条命令完成硬件采集、数据解析、健康检查与交互式 HTML 报告生成。
+> GPU 服务器资产巡检工具：一条命令完成采集 → 解析 → 健康检查 → HTML 报告
 
-## 项目简介
+[![CI](https://github.com/beishangye/gpu-infra-probe/actions/workflows/ci.yml/badge.svg)](https://github.com/beishangye/gpu-infra-probe/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.8%2B-3776ab)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-`gpu-infra-probe` 通过 `nvidia-smi`、`lspci`、`dmidecode` 等工具自动采集 GPU 服务器的硬件原始数据，使用 Python 解析为结构化 JSON，再根据阈值规则做健康评分，最终生成一份包含基本信息表、健康评分、异常提示、互联拓扑图的 HTML 报告。
+![巡检报告截图](docs/images/report-full.png)
 
-适用于数据中心巡检、上架验收、运维周报等场景。
+## 这个工具解决什么问题
+
+一台 8 卡 GPU 服务器的日常巡检，人工做要依次跑 `nvidia-smi`、`nvidia-smi -q`、`topo -m`、`lspci`、
+`dmidecode`，再逐项比对温度、功耗、ECC、PCIe 链路，半小时起步，还容易漏看。
+
+`gpu-infra-probe` 把这些动作固化成一条命令，输出一份可直接归档或发群的 HTML 报告，
+并且**逐卡检查**——8 卡机里哪一张不健康，报告上就是哪一张，不会被其余健康卡拉平均分掩盖。
+
+适用于：上架验收、日常巡检、故障排查前的现场取证、运维周报。
 
 ## 功能特性
 
-- **5 阶段一键流程**：采集 → 解析 → 健康检查 → 报告生成 → 浏览器自启动
-- **采集项**：基础信息、显存使用率、温度/功耗、ECC、拓扑矩阵、PCIe 设备、系统/DMI 信息
-- **解析层**：纯 Python 标准库实现（无第三方依赖），输出 JSON
-- **可视化**：Bootstrap 5 + ECharts，表格 / 评分卡 / 力导向拓扑图
-- **健康评分**：温度、功耗/ TDP、P-State、ECC 四项加权评分（0-100）
-- **vGPU 友好**：vGPU 无法读取的字段标记为 `N/A`，不会误报异常
+- **一条命令跑完 5 个阶段**：采集 → 解析 → 健康检查 → 报告 → 自动打开
+- **逐卡巡检**：每张卡独立解析、独立评分，整机分取最差卡
+- **健康检查 7 项**：温度、功耗、ECC、内核 Xid、Retired Pages、PCIe 链路、P-State
+- **有证据链**：从 `dmesg` 提取 NVRM Xid（79 掉卡 / 48 DBE 直接判定硬件故障）、从 `retired_pages.pending` 拿 RMA 依据，不再只靠温度猜
+- **PCIe 降速检测**：对比「最大链路能力」与「当前协商值」，抓出 x16 掉 x8 / Gen4 掉 Gen3
+- **ECC 分级**：区分本次上电（Volatile）与终身累计（Aggregate），避免历史错误永久告警
+- **不把工况当故障**：满载贴 TDP、空闲卡 P8 都属正常，不扣分
+- **测不到不等于健康**：全部指标读不到时健康分显示 `N/A`，并给出「有效指标 x/y」覆盖率
+- **阈值可配置**：`thresholds.json` 支持按 GPU 型号覆盖（H100 与 A10 的温度墙不同）
+- **外部命令全带超时**：GPU 掉卡时 `nvidia-smi` 会挂死，`collect.sh` 每条命令默认 30s 超时
+- **退出码可用**：`--fail-on error` 可接入 cron / Ansible / CI 做巡检门禁
+- **零第三方依赖**：解析与报告生成只用 Python 标准库
+
+## 快速开始
+
+### 在 GPU 服务器上
+
+```bash
+git clone https://github.com/beishangye/gpu-infra-probe.git
+cd gpu-infra-probe
+python3 run_probe.py          # 默认输出到 ./data/ 与 ./report_<时间戳>.html
+```
+
+没有任何第三方依赖，Python ≥ 3.8 即可。
+
+### 没有 GPU 也能看报告长什么样
+
+仓库自带一份 4 卡 A10 的样本数据（其中一张过热、一张有历史 ECC 错误）：
+
+```bash
+mkdir -p data && cp examples/sample_data/* data/
+python3 run_probe.py --skip-collect
+```
+
+或者直接打开仓库里的 [`examples/demo_report.html`](examples/demo_report.html) 看渲染结果。
+
+## 命令行参数
+
+| 参数 | 说明 |
+|------|------|
+| `--skip-collect` | 跳过采集，复用 `data/` 下已有数据（改模板后重新出报告时用） |
+| `--data-dir PATH` | 指定数据目录，默认 `./data` |
+| `--output PATH` | 指定报告输出路径，默认 `./report_<时间戳>.html` |
+| `--no-open` | 不自动打开浏览器（服务器 / SSH 环境必备） |
+| `--fail-on {warn,error}` | 存在该级别及以上问题时以退出码 2 结束 |
+
+### 退出码
+
+| 退出码 | 含义 |
+|--------|------|
+| `0` | 巡检完成，未触发 `--fail-on` |
+| `1` | 流程失败（缺采集数据、解析失败、模板缺失等） |
+| `2` | 巡检完成但存在 `--fail-on` 指定级别的问题 |
+
+接 cron 的例子：
+
+```bash
+# 每天 08:00 巡检，有 error 就发邮件
+0 8 * * * cd /opt/gpu-infra-probe && python3 run_probe.py --no-open --fail-on error \
+          || mail -s "GPU 巡检异常 $(hostname)" ops@example.com < /dev/null
+```
+
+## 健康检查规则
+
+每张卡从 100 分起算，每条 `error` 扣 20、`warn` 扣 5，最低 0；整机分取所有卡中的最低分。
+**只有真正判过的项才参与计分**——一项都判不出来时，健康分显示 `N/A` 而不是 100。
+
+| 检查项 | 数据来源 | 判定 | 计分 |
+|--------|----------|------|------|
+| 温度 | `GPU Current Temp` | ≤75°C 正常；75-82°C 警告；>82°C 异常（按型号可覆盖） | ✅ |
+| 功耗 | `Power Draw` / `Power Limit` | 超过上限 2% 以上 → 警告；贴近上限 → 满载提示（正常） | ✅ |
+| ECC 不可纠正 | `-q -d ECC` 的 Volatile / Aggregate | 本次上电 >0 → 异常；仅历史累计 >0 → 警告 | ✅ |
+| ECC 可纠正 | 同上 | 本次上电 >0 → 警告；仅历史 → 提示 | ✅ |
+| 内核 Xid | `dmesg` 的 `NVRM: Xid` | 79 / 48 / 62 / 94 / 95 等 → 异常；13 / 31 / 43 等 → 警告 | ✅ |
+| Retired Pages | `retired_pages.pending` | `Yes` → 异常（需重启后再看，仍为 Yes 即 RMA） | ✅ |
+| PCIe 链路 | `PCIe Generation / Link Width` 的 Max 与 Current | 当前值低于最大值 → 警告（链路降速） | ✅ |
+| P-State | `Performance State` | **仅展示，不参与评分**（空闲卡常态 P8） | ❌ |
+
+> 两条容易踩的坑，这里都刻意避开了：
+> ① 满载训练的卡 Power Draw 就是贴着 TDP，判成异常等于给每张干活的卡拉黑；
+> ② 空闲卡停在 P8 是省电策略，不是故障。它们都是**工况**，不是**健康度**。
+
+ECC 数据读到了但字段不认识时，标记为 `warn`（"格式未识别"）而不是 `ok`——**查不出来不等于没问题**。
+Xid 需要 root 才能读 `dmesg`，读不到时记 `N/A`，同样不算健康。
+
+### 阈值配置
+
+默认阈值写在 `health_check.py`，可通过仓库根目录的 [`thresholds.json`](thresholds.json) 覆盖，支持按型号名子串匹配：
+
+```json
+{
+  "temp":        { "ok_max": 75, "warn_max": 82 },
+  "power_ratio": { "full_load_from": 0.98, "alarm_over": 1.02 },
+  "models": {
+    "H100": { "temp": { "ok_max": 78, "warn_max": 85 } }
+  }
+}
+```
+
+`power_ratio` 不是健康阈值而是工况描述：达到 `full_load_from` 视为满载（仅提示），
+超过 `alarm_over` 才说明实际功耗突破了 Power Limit。
+
+## 产出物
+
+| 文件 | 说明 |
+|------|------|
+| `data/gpu_info.json` | GPU 基础信息（型号 / UUID / 显存 / 驱动） |
+| `data/gpu_detail.json` | 逐卡详情（温度 / 功耗 / P-State / PCIe / 显存），`gpus` 为数组 |
+| `data/gpu_ecc.json` | 逐卡 ECC 计数（volatile / aggregate） |
+| `data/gpu_events.json` | 逐卡 Xid 事件与 retired_pages 状态 |
+| `data/gpu_topology.json` | 互联拓扑矩阵 |
+| `data/health_report.json` | 逐卡评分 + 检查项 + 覆盖率 + 整机汇总（含 hostname） |
+| `data/xid_*.log`、`data/gpu_retired_*.csv` | Xid 与 retired_pages 的原始采集 |
+| `report_<时间戳>.html` | 最终报告，单文件、可离线归档 |
 
 ## 目录结构
 
 ```
 gpu-infra-probe/
-├── collect.sh                # 阶段1：硬件数据采集脚本
-├── parse_basic.py            # 阶段2：CSV 基础信息解析
-├── parse_detail.py           # 阶段2：nvidia-smi -q 文本字段解析
-├── parse_topo.py             # 阶段2：topo -m 拓扑矩阵解析
-├── health_check.py           # 阶段4：健康检查 + 评分
-├── report_template.html      # 阶段3：HTML 报告模板
-├── generate_report.py        # 阶段3：数据注入模板生成最终报告
-├── run_probe.py              # 阶段5：主入口
+├── collect.sh                # 采集层：nvidia-smi / lspci / dmidecode / dmesg（全部带超时）
+├── parse_basic.py            # 解析层：--query-gpu CSV
+├── parse_detail.py           # 解析层：nvidia-smi -q，按 GPU 段逐卡解析
+├── parse_ecc.py              # 解析层：ECC 计数（兼容新旧两种格式）
+├── parse_events.py           # 解析层：内核 Xid 事件 + retired_pages
+├── parse_topo.py             # 解析层：topo -m 矩阵
+├── health_check.py           # 健康检查：逐卡评分 + 阈值 + 覆盖率
+├── generate_report.py        # 报告生成：数据注入模板
+├── report_template.html      # 报告模板（Bootstrap + ECharts）
+├── run_probe.py              # 主入口
+├── thresholds.json           # 阈值配置（可选）
 ├── docs/
-│   └── 字段速查手册.md        # GPU 硬件字段含义速查表
-├── data/                     # 采集 & 解析产物（运行时生成，不入库）
-├── report_*.html             # 最终报告（运行时生成，不入库）
-└── README.md
+│   ├── DESIGN.md             # 设计说明：数据流与取舍
+│   └── 字段速查手册.md        # GPU 硬件字段含义速查
+├── examples/
+│   ├── demo_report.html      # 用样本数据渲染出的报告
+│   └── sample_data/          # 4 卡 A10 样本数据（含 Xid 79、过热卡）
+├── tests/                    # pytest 用例，CI 在 Python 3.8-3.13 上跑
+└── .github/workflows/ci.yml  # 静态检查 + 多版本测试 + 端到端
 ```
 
-## 快速开始
-
-### 环境要求
-
-| 组件 | 版本/说明 |
-|------|----------|
-| 操作系统 | Linux（推荐）/ WSL2 / Git Bash |
-| Python | ≥ 3.8 |
-| NVIDIA Driver | ≥ 470 |
-| 命令行工具 | `nvidia-smi`（必需）、`lspci`（推荐）、`dmidecode`（可选） |
-
-> 在没有 GPU 的机器上也可运行：`collect.sh` 会自动检测工具缺失并写入占位数据，下游流程不受影响，可用来验证流程是否跑通。
-
-### 部署步骤
+## 开发
 
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/<your-name>/gpu-infra-probe.git
-cd gpu-infra-probe
-
-# 2. 给采集脚本执行权限
-chmod +x collect.sh
-
-# 3. 一键执行全套流程
-python3 run_probe.py
+pip install -r requirements-dev.txt
+pytest              # 56 个用例
+ruff check .        # 静态检查
 ```
 
-### 跳过采集（复用已有数据）
+测试全部基于 `examples/sample_data/` 的固定样本，不依赖真实 GPU，因此在任何机器和 CI 上都能跑。
 
-如果你只想重新生成报告（例如改了模板），不需要重新跑 `nvidia-smi`：
+## 已知局限
 
-```bash
-python3 run_probe.py --skip-collect
-```
+- 只支持 NVIDIA GPU；AMD / Intel 需要替换采集命令
+- 读取内核 Xid 需要 root 权限：非 root 运行时该检查显示 `N/A`（不会当成健康），建议 `sudo python3 run_probe.py`
+- vGPU 场景下温度 / 功耗 / ECC 通常读不到，报告会标 `N/A` 并把健康分置为 `N/A`，而不是给一个假的 100 分
+- 报告图表依赖 CDN 的 Bootstrap / ECharts；内网环境无外网时图表会降级，但拓扑矩阵表格包含同样的信息
+- 目前是单机单次快照：每台机器用 `--data-dir nodes/<host>` 各自落盘，没有跨机汇总，也没有历史趋势
+  （单次快照无法回答「这条 ECC 是这次新长的还是一直都有」，暂用 Volatile / Aggregate 的语义差异近似判断）
 
-### 分步执行（调试用）
+## Roadmap
 
-```bash
-# 阶段1：采集
-./collect.sh
-
-# 阶段2：分别解析
-python3 parse_basic.py
-python3 parse_detail.py
-python3 parse_topo.py
-
-# 阶段4：健康检查
-python3 health_check.py
-
-# 阶段3：生成 HTML 报告
-python3 generate_report.py
-```
-
-## 验证
-
-执行 `python3 run_probe.py` 后：
-
-1. 终端会依次打印 `[1/5] ~ [5/5]` 步骤进度
-2. `data/` 目录下应有以下 JSON 产物：
-   - `gpu_info.json` —— GPU 基础信息列表
-   - `gpu_detail.json` —— 关键字段（驱动/CUDA/PCIe/P-State/FB Memory）
-   - `gpu_topology.json` —— 拓扑矩阵
-   - `health_report.json` —— 健康评分 + 检查项
-3. 项目根目录会生成 `report_YYYYMMDD_HHMMSS.html`，浏览器自动打开
-4. 报告中应能看到：GPU 基本信息表、健康评分、拓扑图、系统信息
-<img width="2233" height="1328" alt="image" src="https://github.com/user-attachments/assets/92602f14-9916-41a4-b079-1dbc0f7ec09e" />
-<img width="2168" height="1213" alt="image" src="https://github.com/user-attachments/assets/3647dd9a-bf7f-4597-8952-1ad65ba8a2bf" />
-
-## 健康检查阈值
-
-| 指标 | 正常 | 警告 | 异常 | 数据来源 |
-|------|------|------|------|----------|
-| GPU 温度 | ≤75°C | 75-82°C | >82°C | `nvidia-smi -q` 的 `GPU Current Temp` |
-| 功耗/TDP | <80% | 80-90% | >90% | `Power Draw` / `Power Limit` |
-| ECC 错误计数 | 0 | — | >0 | `nvidia-smi -q -d ECC` |
-| P-State | P0-P2 | P3-P5 | P6-P12 | `Performance State` |
-
-评分规则：基础分 100，每条 `error` 扣 20，每条 `warn` 扣 5，最低 0；所有指标均为 N/A 时评分显示 `N/A`。
-
-## 交付物清单
-
-| 交付物 | 路径 | 说明 |
-|--------|------|------|
-| 源代码仓库 | GitHub | 包含全部 Shell / Python 脚本 |
-| README 文档 | `README.md` | 部署步骤 + 使用说明 |
-| HTML 报告 | `report_*.html` | 浏览器中可交互 |
-| 字段速查手册 | `docs/字段速查手册.md` | 20+ 核心字段定义 |
-
-## 局限性
-
-- 当前主要面向 NVIDIA GPU；AMD / Intel GPU 需替换采集命令
-- vGPU 场景下温度、功耗、ECC 字段常为 `N/A`，报告中会明确标注
-- 拓扑图对单卡场景会显示孤立节点（符合预期，为多卡预留）
+- [ ] 多机聚合：`--dir nodes/*/` 出一份机柜级汇总，只列异常卡
+- [ ] 历史基线：`data/history.jsonl` 记录每次巡检，报告出趋势与 ECC 增量
+- [ ] Prometheus exporter：`--serve-metrics` 暴露 `/metrics`，接入现有监控
+- [ ] 报告资源本地化：内网环境把 CDN 资源内联
+- [ ] 资产脱敏开关：对外发送报告时隐藏 UUID / 序列号
 
 ## License
 
-MIT
+[MIT](LICENSE)
