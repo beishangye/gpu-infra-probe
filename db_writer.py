@@ -107,7 +107,7 @@ def _build_run_uid(hostname, collect_time, gpus):
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def ingest(data_dir, db_path=DEFAULT_DB, report_path=None, tool_version="v1.2", verbose=True):
+def ingest(data_dir, db_path=DEFAULT_DB, report_path=None, tool_version="v1.2.1", verbose=True):
     """把 data_dir 下的一次巡检结果写入数据库
 
     返回 {'run_id', 'inserted', 'gpu_count'}；失败返回 None（不抛异常打断主流程）。

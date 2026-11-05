@@ -184,6 +184,15 @@ def _check_pstate(gpu):
 
 
 def _check_pcie(gpu):
+    """PCIe 链路检查
+
+    这里必须把两件事分开，否则会误报：
+      - 宽度（x16 → x8）：不会为了省电而降，掉了基本是金手指 / 插槽 / 转接卡问题 → warn
+      - 速率（Gen4 → Gen1）：GPU 空闲时会主动降速省电（ASPM），和 P-State 掉 P8 一样正常
+
+    真机（阿里云 A10 / 驱动 580）上空载就是 Gen4→Gen1、宽度 x16 不变。
+    只比「当前 vs 最大」会给每一台空闲机器扣 5 分，这是不可接受的误报。
+    """
     gen_max = _parse_number(gpu.get('pcie_gen_max'))
     gen_cur = _parse_number(gpu.get('pcie_gen_current'))
     width_max = _parse_number(gpu.get('link_width_max'))
@@ -192,18 +201,20 @@ def _check_pcie(gpu):
     if gen_max is None and width_max is None:
         return {'level': 'na', 'item': 'pcie', 'msg': 'PCIe 链路信息 N/A'}
 
-    degraded = []
-    if gen_max is not None and gen_cur is not None and gen_cur < gen_max:
-        degraded.append(f'Gen{gen_max:.0f}→Gen{gen_cur:.0f}')
-    if width_max is not None and width_cur is not None and width_cur < width_max:
-        degraded.append(f'x{width_max:.0f}→x{width_cur:.0f}')
-
-    if degraded:
-        return {'level': 'warn', 'item': 'pcie',
-                'msg': f'PCIe 链路降速: {" / ".join(degraded)}（检查金手指与插槽）'}
-
     gen_text = f'Gen{gen_cur:.0f}' if gen_cur is not None else 'Gen?'
     width_text = f'x{width_cur:.0f}' if width_cur is not None else 'x?'
+    gen_max_text = f'Gen{gen_max:.0f}' if gen_max is not None else 'Gen?'
+    width_max_text = f'x{width_max:.0f}' if width_max is not None else 'x?'
+
+    if width_cur is not None and width_max is not None and width_cur < width_max:
+        return {'level': 'warn', 'item': 'pcie',
+                'msg': f'PCIe 链路宽度下降: {width_max_text}→{width_text}（检查金手指与插槽）'}
+
+    if gen_cur is not None and gen_max is not None and gen_cur < gen_max:
+        return {'level': 'ok', 'item': 'pcie',
+                'msg': f'PCIe 链路能力 {gen_max_text} {width_max_text}'
+                       f'（当前 {gen_text}，空闲省电降速，属正常）'}
+
     return {'level': 'ok', 'item': 'pcie', 'msg': f'PCIe 链路正常: {gen_text} {width_text}'}
 
 
@@ -264,19 +275,26 @@ def _check_xid(events):
             'msg': f'Xid {code} 出现 {len(items)} 次（{detail}），非硬件故障但需关注'}
 
 
-def _check_retired(events):
-    """retired_pages.pending = Yes 表示有显存页被退休待处理，是 RMA 的硬证据"""
-    if not events or _is_na(events.get('retired_pending')):
+def _check_retired(events, gpu=None):
+    """retired_pages.pending = Yes 表示有显存页被退休待处理，是 RMA 的硬证据
+
+    数据有两个来源：--query-gpu 的 CSV（parse_events），以及 -q 的 "Retired Pages" 段。
+    R580 + A10 实测 --query-gpu 会返回 [N/A]，只有 -q 里还有值，所以要能回退。
+    """
+    pending_raw = events.get('retired_pending') if events else None
+    if _is_na(pending_raw) and gpu:
+        pending_raw = gpu.get('retired_pending')
+    if _is_na(pending_raw):
         return {'level': 'na', 'item': 'retired', 'msg': 'Retired Pages 状态未知'}
 
-    pending = str(events['retired_pending']).strip().lower()
+    pending = str(pending_raw).strip().lower()
     if pending in ('yes', 'true', '1'):
         return {'level': 'error', 'item': 'retired',
                 'msg': '存在待处理退休显存页（retired_pages.pending = Yes），重启后仍为 Yes 需 RMA'}
     if pending in ('no', 'false', '0'):
         return {'level': 'ok', 'item': 'retired', 'msg': '无待处理退休页'}
     return {'level': 'na', 'item': 'retired',
-            'msg': f'Retired Pages 值无法识别: {events["retired_pending"]}'}
+            'msg': f'Retired Pages 值无法识别: {pending_raw}'}
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +313,7 @@ def check_health(gpu, ecc=None, thresholds=None, events=None):
         _check_power(gpu, th),
         _check_ecc(ecc),
         _check_xid(events),
-        _check_retired(events),
+        _check_retired(events, gpu),
         _check_pcie(gpu),
         _check_pstate(gpu),
     ]

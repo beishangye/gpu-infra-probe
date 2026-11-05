@@ -161,13 +161,26 @@ def test_retired_pages_pending_is_error():
 # ---------------------------------------------------------------------------
 # PCIe
 # ---------------------------------------------------------------------------
-def test_pcie_downgrade_is_detected():
+def test_pcie_width_downgrade_is_detected():
+    """宽度掉 x16→x8 才是硬件问题（金手指 / 插槽 / 转接卡）
+
+    速率掉 Gen4→Gen3 不再单独判故障：真机 A10 空载时就是 Gen4→Gen1，
+    那是 ASPM 省电，和 P-State 掉 P8 一个道理，见 test_pcie_gen_only_downgrade。
+    """
     gpu = {"gpu_current_temp": "40 C", "pcie_gen_max": "4", "pcie_gen_current": "3",
            "link_width_max": "16x", "link_width_current": "8x"}
     check = [c for c in check_health(gpu) if c["item"] == "pcie"][0]
     assert check["level"] == "warn"
-    assert "Gen4→Gen3" in check["msg"]
     assert "x16→x8" in check["msg"]
+
+
+def test_pcie_gen_only_downgrade_is_power_saving():
+    """只降速率、宽度不变 → 空闲省电，判 ok（否则每台空载机器都被扣分）"""
+    gpu = {"gpu_current_temp": "40 C", "pcie_gen_max": "4", "pcie_gen_current": "1",
+           "link_width_max": "16x", "link_width_current": "16x"}
+    check = [c for c in check_health(gpu) if c["item"] == "pcie"][0]
+    assert check["level"] == "ok"
+    assert "省电" in check["msg"]
 
 
 def test_pcie_healthy_link_is_ok():

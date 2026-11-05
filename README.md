@@ -213,11 +213,30 @@ gpu-infra-probe/
 
 ```bash
 pip install -r requirements-dev.txt
-pytest              # 63 个用例
+pytest              # 71 个用例
 ruff check .        # 静态检查
 ```
 
 测试全部基于 `examples/sample_data/` 的固定样本，不依赖真实 GPU，因此在任何机器和 CI 上都能跑。
+
+## 真机验证
+
+| 环境 | 结果 |
+|------|------|
+| 阿里云 ECS，NVIDIA A10 整卡，驱动 580.126.09 / CUDA 13.0，Alibaba Cloud Linux 4 | **6/6 项判定，100 分** |
+
+实测数据：27°C、10.19W / 150W、P8 空闲、ECC 0/0、无 Xid、无待处理退休页。
+
+这一轮真机跑出了三个**样本数据永远暴露不了**的问题，都已修掉并补成回归用例
+（`tests/test_compat_580.py`，直接拿真机输出当 fixture）：
+
+- 驱动 R580 把 `Power Draw` 拆成 `Average / Instantaneous Power Draw`，`Power Limit` 改成 `Current Power Limit`
+  → 旧正则取不到，功耗恒为 `N/A`
+- `UUID` 字段改名为 `GPU UUID` → 取不到值，数据库按 UUID 查趋势会失效
+- `--query-gpu=retired_pages.pending` 在 A10 + R580 上返回 `[N/A]`，只有 `-q` 的 Retired Pages 段里有真值
+
+还有一个判定逻辑修正：**PCIe `Gen4→Gen1` 在空载时是 ASPM 省电，不是故障**。
+只比「当前速率 vs 最大速率」会给每台空闲机器扣分；现在只把「链路宽度下降（x16→x8）」判异常。
 
 ## 已知局限
 

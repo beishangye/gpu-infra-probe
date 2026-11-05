@@ -21,6 +21,19 @@ def _search(pattern, text):
     return m.group(1).strip() if m else None
 
 
+def _first(patterns, text):
+    """按顺序尝试多个正则，返回第一个命中的值
+
+    驱动的字段名会变（R580 把 Power Draw 拆成 Average / Instantaneous），
+    按「越精确越靠前」的顺序依次尝试，比写一个大正则更好维护。
+    """
+    for pattern in patterns:
+        value = _search(pattern, text)
+        if value is not None:
+            return value
+    return None
+
+
 def _extract_section(block, name):
     """提取 "FB Memory Usage" 这类段落下的键值对，返回 dict"""
     pattern = re.compile(
@@ -84,11 +97,27 @@ def parse_gpu_block(bus_id, block, index):
         'index': index,
         'pci_bus_id': bus_id,
         'product_name': _search(r'^[ \t]*Product Name[ \t]*:[ \t]*(.+)$', block),
-        'uuid': _search(r'^[ \t]*UUID[ \t]*:[ \t]*(.+)$', block),
+        # R580 起字段是 "GPU UUID"，旧驱动是 "UUID"
+        'uuid': _first([
+            r'^[ \t]*GPU UUID[ \t]*:[ \t]*(.+)$',
+            r'^[ \t]*UUID[ \t]*:[ \t]*(.+)$',
+        ], block),
         'performance_state': _search(r'^[ \t]*Performance State[ \t]*:[ \t]*(.+)$', block),
         'gpu_current_temp': _search(r'^[ \t]*GPU Current Temp[ \t]*:[ \t]*(.+)$', block),
-        'power_draw': _search(r'^[ \t]*Power Draw[ \t]*:[ \t]*(.+)$', block),
-        'power_limit': _search(r'^[ \t]*Power Limit[ \t]*:[ \t]*(.+)$', block),
+        # R580 拆成 Instantaneous / Average，旧驱动只有 Power Draw。
+        # 取瞬时值：它和 nvidia-smi 顶部那张表的 Pwr:Usage 一致，对负载最敏感。
+        'power_draw': _first([
+            r'^[ \t]*Instantaneous Power Draw[ \t]*:[ \t]*(.+)$',
+            r'^[ \t]*Average Power Draw[ \t]*:[ \t]*(.+)$',
+            r'^[ \t]*Power Draw[ \t]*:[ \t]*(.+)$',
+        ], block),
+        'power_limit': _first([
+            r'^[ \t]*Current Power Limit[ \t]*:[ \t]*(.+)$',
+            r'^[ \t]*Power Limit[ \t]*:[ \t]*(.+)$',
+        ], block),
+        # R580 上 --query-gpu=retired_pages.pending 会返回 [N/A]（A10 实测），
+        # 只有 -q 的 "Retired Pages" 段里还有真实值，这里先取一份备用
+        'retired_pending': _extract_section(block, 'Retired Pages').get('Pending'),
         'fb_memory_usage': {
             'total': fb_mem.get('Total'),
             'used': fb_mem.get('Used'),

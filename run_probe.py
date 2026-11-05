@@ -29,7 +29,7 @@ import parse_topo        # noqa: E402
 import health_check      # noqa: E402
 import generate_report   # noqa: E402
 
-TOOL_BANNER = "GPU 资产巡检工具 v1.2"
+TOOL_BANNER = "GPU 资产巡检工具 v1.2.1"
 LEVEL_RANK = {'ok': 0, 'info': 1, 'na': 2, 'warn': 3, 'error': 4}
 
 
