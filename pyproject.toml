@@ -1,6 +1,6 @@
 [project]
 name = "gpu-infra-probe"
-version = "1.2.1"
+version = "1.2.2"
 description = "GPU 数据中心资产自动巡检工具：采集 - 解析 - 健康检查 - HTML 报告"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -16,6 +16,7 @@ classifiers = [
 
 [tool.setuptools]
 py-modules = [
+    "probe_version",
     "health_check",
     "generate_report",
     "parse_basic",

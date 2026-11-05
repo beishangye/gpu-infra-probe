@@ -50,6 +50,20 @@ def _extract_section(block, name):
     return result
 
 
+def _extract_retired(block):
+    """取 Retired Pages 段里的 Pending 值
+
+    优先按段落解析；不同驱动/型号的段落里可能夹着 Failure Occurred 等额外行，
+    段落解析失败时再退一步：找 "Retired Pages" 之后第一个独立的 "Pending :"。
+    注意不能匹配 "Pending Page Blacklist"，所以 Pending 后面只允许空白再跟冒号。
+    """
+    pending = _extract_section(block, 'Retired Pages').get('Pending')
+    if pending:
+        return pending
+    m = re.search(r'Retired Pages[^\n]*\n(?:[^\n]*\n)*?[ \t]*Pending[ \t]*:[ \t]*(\S+)', block)
+    return m.group(1) if m else None
+
+
 def _extract_link(block):
     """提取 PCIe 链路的「最大能力」与「当前协商值」
 
@@ -117,7 +131,7 @@ def parse_gpu_block(bus_id, block, index):
         ], block),
         # R580 上 --query-gpu=retired_pages.pending 会返回 [N/A]（A10 实测），
         # 只有 -q 的 "Retired Pages" 段里还有真实值，这里先取一份备用
-        'retired_pending': _extract_section(block, 'Retired Pages').get('Pending'),
+        'retired_pending': _extract_retired(block),
         'fb_memory_usage': {
             'total': fb_mem.get('Total'),
             'used': fb_mem.get('Used'),

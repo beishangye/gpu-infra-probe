@@ -7,11 +7,13 @@ import socket
 from pathlib import Path
 from datetime import datetime
 
+from probe_version import __version__
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 TEMPLATE_PATH = BASE_DIR / "report_template.html"
 PLACEHOLDER = "__REPORT_DATA_PLACEHOLDER__"
-TOOL_VERSION = "1.1.0"
+TOOL_VERSION = __version__
 DMI_MARKER = "======== DMI / BIOS 信息 ========"
 
 

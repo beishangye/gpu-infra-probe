@@ -32,6 +32,7 @@ sys.path.insert(0, str(BASE_DIR))
 
 from health_check import build_events_map, XID_SEVERITY      # noqa: E402
 from parse_events import normalize_bus                        # noqa: E402
+from probe_version import __version__                           # noqa: E402
 
 DEFAULT_DB = BASE_DIR / "db" / "probe.db"
 SCHEMA_FILE = BASE_DIR / "db" / "schema.sql"
@@ -107,11 +108,12 @@ def _build_run_uid(hostname, collect_time, gpus):
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def ingest(data_dir, db_path=DEFAULT_DB, report_path=None, tool_version="v1.2.1", verbose=True):
+def ingest(data_dir, db_path=DEFAULT_DB, report_path=None, tool_version=None, verbose=True):
     """把 data_dir 下的一次巡检结果写入数据库
 
     返回 {'run_id', 'inserted', 'gpu_count'}；失败返回 None（不抛异常打断主流程）。
     """
+    tool_version = tool_version or f"v{__version__}"
     data_dir = Path(data_dir).resolve()
     meta = _load(data_dir / "latest_meta.json", {})
     detail = _load(data_dir / "gpu_detail.json", {})

@@ -91,6 +91,20 @@ def test_driver580_retired_pages_from_q_section(tmp_path):
     assert _parse(tmp_path)["gpus"][0]["retired_pending"] == "No"
 
 
+def test_retired_with_blank_line_uses_fallback(tmp_path):
+    """段落里夹了空行时段落解析会失效，必须靠兜底正则仍能取到值"""
+    text = NVSMI_580.replace(
+        "        Pending Page Blacklist            : N/A",
+        "        Failure Occurred                  : No\n\n        Pending Page Blacklist            : N/A",
+    )
+    assert "Failure Occurred" in text, "fixture 替换失败，用例会假通过"
+
+    path = tmp_path / "gpu_detail_blank.txt"
+    path.write_text(text, encoding="utf-8")
+
+    assert parse_detail.parse_detail(path)["gpus"][0]["retired_pending"] == "No"
+
+
 def test_retired_falls_back_to_detail_field():
     """events 里是 [N/A]，必须回退到 gpu_detail 的 retired_pending"""
     events = {"xid_available": True, "xid": [], "retired_pending": "[N/A]"}
