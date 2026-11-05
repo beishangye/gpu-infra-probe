@@ -221,22 +221,51 @@ ruff check .        # 静态检查
 
 ## 真机验证
 
-| 环境 | 结果 |
-|------|------|
-| 阿里云 ECS，NVIDIA A10 整卡，驱动 580.126.09 / CUDA 13.0，Alibaba Cloud Linux 4 | **6/6 项判定，100 分** |
+不是"跑通样例就算"，是真的开了一台 GPU 云主机跑出来的。
 
-实测数据：27°C、10.19W / 150W、P8 空闲、ECC 0/0、无 Xid、无待处理退休页。
+![阿里云 GPU 实例](docs/images/ecs-a10-console.png)
 
-这一轮真机跑出了三个**样本数据永远暴露不了**的问题，都已修掉并补成回归用例
-（`tests/test_compat_580.py`，直接拿真机输出当 fixture）：
+| 项 | 值 |
+|----|----|
+| 环境 | 阿里云 ECS（华东1 · 杭州），Alibaba Cloud Linux 4 LTS |
+| 规格 | 8 vCPU / 30 GiB / **1 × NVIDIA A10 整卡**（23028 MiB） |
+| 驱动 / CUDA | **580.126.09 / 13.0** |
+| 采集方式 | `python3 run_probe.py --no-open`，无第三方依赖 |
+| 首次结果 | **6 项中 4 项可判定**，95 分 —— 报告留档在 [`examples/real_a10_report_first_run.html`](examples/real_a10_report_first_run.html) |
 
-- 驱动 R580 把 `Power Draw` 拆成 `Average / Instantaneous Power Draw`，`Power Limit` 改成 `Current Power Limit`
-  → 旧正则取不到，功耗恒为 `N/A`
-- `UUID` 字段改名为 `GPU UUID` → 取不到值，数据库按 UUID 查趋势会失效
-- `--query-gpu=retired_pages.pending` 在 A10 + R580 上返回 `[N/A]`，只有 `-q` 的 Retired Pages 段里有真值
+### 逐项对比
 
-还有一个判定逻辑修正：**PCIe `Gen4→Gen1` 在空载时是 ASPM 省电，不是故障**。
-只比「当前速率 vs 最大速率」会给每台空闲机器扣分；现在只把「链路宽度下降（x16→x8）」判异常。
+| 检查项 | 首次运行（v1.1.0） | 修复后（v1.2.1） |
+|--------|--------------------|------------------|
+| 温度 | ok 27°C | ok 26°C |
+| 功耗 | ❌ N/A | ✅ 9.9W / 150W（7%） |
+| ECC | ok 0/0 | ok 0/0 |
+| Xid | ok 无记录 | ok 无记录 |
+| Retired Pages | ❌ 状态未知 | ⚠️ 仍取不到，v1.2.2 已加 `-q` 段回退，待复验 |
+| PCIe | ⚠️ `Gen4→Gen1` 误报降速 | ✅ 能力 Gen4 x16，当前 Gen1 属空闲省电 |
+| P-State | info P8 | info P8 |
+| **评分·覆盖率** | **95 分 · 4/6** | **100 分 · 5/6** |
+
+### 真机才暴露的四个问题
+
+样本数据（驱动 535）一个都测不出来，现在全部固化成回归用例：
+[`tests/test_compat_580.py`](tests/test_compat_580.py) 直接拿真机 `nvidia-smi -q` 输出当 fixture。
+
+- **功耗恒为 N/A**：R580 把 `Power Draw` 拆成 `Average / Instantaneous Power Draw`，
+  `Power Limit` 改名 `Current Power Limit`，旧正则整行不匹配。现按优先级依次尝试，取瞬时值。
+- **UUID 为空**：字段改名 `GPU UUID`，旧正则只认 `UUID` 开头 → 数据库按 UUID 查趋势会失效。
+- **Retired Pages 取不到**：A10 + R580 上 `--query-gpu=retired_pages.pending` 返回 `[N/A]`，
+  只有 `-q` 的 Retired Pages 段里有真值，需要回退。
+- **PCIe 误报**：`Gen4→Gen1` 在空载时是 ASPM 省电，和 P-State 掉 P8 是一回事。
+  只比「当前速率 vs 最大速率」会给每一台空闲机器扣 5 分——这种误报会让运维直接不看报告。
+  现在只有链路**宽度**下降（x16→x8）才判异常。
+
+### 这一轮学到的
+
+- **评分 100 不代表测全了**：修复后评分是 100，但覆盖率是 5/6 —— 少的那项被 `na` 掩盖了。
+  两个指标不能互相替代，这也是报告里同时展示覆盖率的原因。
+- **报告是对外交付物，版本号必须对得上**：首次报告印着 `v1.1.0`，而代码已是 1.2.x，
+  因为版本号散落在四处各写一遍。现在收敛到 `probe_version.py` 单一来源，并加了测试锁住。
 
 ## 已知局限
 
