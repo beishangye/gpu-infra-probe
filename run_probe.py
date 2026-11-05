@@ -5,7 +5,8 @@
 #   python3 run_probe.py                  # 采集 → 解析 → 健康检查 → 生成报告
 #   python3 run_probe.py --skip-collect   # 复用 data/ 下已有数据，只重跑解析与报告
 #   python3 run_probe.py --no-open        # 不自动打开浏览器（服务器/远程环境用）
-#   python3 run_probe.py --fail-on warn   # 存在 warn/error 时以退出码 1 结束，便于接 cron/CI
+#   python3 run_probe.py --fail-on warn   # 存在 warn/error 时以退出码 2 结束，便于接 cron/CI
+#   python3 run_probe.py --no-db          # 只出报告，不写数据库（默认会自动写入 db/probe.db）
 #
 # 退出码：0 正常；1 流程失败；2 健康检查未通过（配合 --fail-on）
 
@@ -28,7 +29,7 @@ import parse_topo        # noqa: E402
 import health_check      # noqa: E402
 import generate_report   # noqa: E402
 
-TOOL_BANNER = "GPU 资产巡检工具 v1.1"
+TOOL_BANNER = "GPU 资产巡检工具 v1.2"
 LEVEL_RANK = {'ok': 0, 'info': 1, 'na': 2, 'warn': 3, 'error': 4}
 
 
@@ -99,6 +100,10 @@ def main():
     parser.add_argument("--output", default=None, help="报告输出路径，默认 ./report_<时间戳>.html")
     parser.add_argument("--fail-on", choices=["warn", "error"], default=None,
                         help="存在该级别及以上问题时以退出码 2 结束")
+    parser.add_argument("--db", default=str(BASE_DIR / "db" / "probe.db"), metavar="PATH",
+                        help="SQLite 路径，默认 db/probe.db；首次运行自动建表")
+    parser.add_argument("--no-db", action="store_true",
+                        help="不写数据库，只出报告")
     args = parser.parse_args()
 
     data_dir = Path(args.data_dir).resolve() if args.data_dir else BASE_DIR / "data"
@@ -133,6 +138,13 @@ def main():
     if not report_path:
         print("[FATAL] 报告生成失败，终止。")
         return 1
+
+    # 4.5 自动入库：默认开启，--no-db 关闭；只写结构化结论，失败也不影响已生成的报告
+    #     存储是旁路，不能成为巡检本身的单点故障
+    if not args.no_db:
+        print(f"[DB] 写入 SQLite（{args.db}）...")
+        import db_writer  # 延迟导入：--no-db 时完全不加载
+        db_writer.ingest(data_dir, args.db, report_path=report_path)
 
     # 5. 完成
     print("[5/5] 完成")

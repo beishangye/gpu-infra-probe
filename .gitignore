@@ -5,6 +5,12 @@ report_2*.html
 .tmp_test/
 report_ci.html
 
+# 数据库：schema.sql 要入库，库文件本身是运行时产物
+db/*.db
+db/*.db-wal
+db/*.db-shm
+db/*.db-journal
+
 # Python
 __pycache__/
 *.pyc

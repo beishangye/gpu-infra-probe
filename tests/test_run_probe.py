@@ -19,7 +19,7 @@ def _run(project_root, args):
 
 def test_empty_data_dir_fails(project_root, tmp_path):
     result = _run(project_root, [
-        "--skip-collect", "--no-open",
+        "--skip-collect", "--no-open", "--no-db",
         "--data-dir", str(tmp_path / "empty"),
         "--output", str(tmp_path / "report.html"),
     ])
@@ -29,7 +29,7 @@ def test_empty_data_dir_fails(project_root, tmp_path):
 def test_end_to_end_on_sample_data(project_root, workdir, tmp_path):
     report = tmp_path / "report_20990101_000000.html"
     result = _run(project_root, [
-        "--skip-collect", "--no-open",
+        "--skip-collect", "--no-open", "--no-db",
         "--data-dir", str(workdir),
         "--output", str(report),
     ])
@@ -42,7 +42,7 @@ def test_end_to_end_on_sample_data(project_root, workdir, tmp_path):
 
 def test_fail_on_error_exits_2(project_root, workdir, tmp_path):
     result = _run(project_root, [
-        "--skip-collect", "--no-open", "--fail-on", "error",
+        "--skip-collect", "--no-open", "--no-db", "--fail-on", "error",
         "--data-dir", str(workdir),
         "--output", str(tmp_path / "report.html"),
     ])
@@ -51,7 +51,7 @@ def test_fail_on_error_exits_2(project_root, workdir, tmp_path):
 
 def test_without_fail_on_exits_0(project_root, workdir, tmp_path):
     result = _run(project_root, [
-        "--skip-collect", "--no-open",
+        "--skip-collect", "--no-open", "--no-db",
         "--data-dir", str(workdir),
         "--output", str(tmp_path / "report.html"),
     ])

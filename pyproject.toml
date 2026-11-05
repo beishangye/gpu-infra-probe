@@ -1,6 +1,6 @@
 [project]
 name = "gpu-infra-probe"
-version = "1.1.0"
+version = "1.2.0"
 description = "GPU 数据中心资产自动巡检工具：采集 - 解析 - 健康检查 - HTML 报告"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -21,8 +21,12 @@ py-modules = [
     "parse_basic",
     "parse_detail",
     "parse_ecc",
+    "parse_events",
     "parse_topo",
     "run_probe",
+    "db_init",
+    "db_writer",
+    "db_query",
 ]
 
 [tool.pytest.ini_options]

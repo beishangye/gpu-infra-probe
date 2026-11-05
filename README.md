@@ -40,7 +40,7 @@
 ```bash
 git clone https://github.com/beishangye/gpu-infra-probe.git
 cd gpu-infra-probe
-python3 run_probe.py          # 默认输出到 ./data/ 与 ./report_<时间戳>.html
+python3 run_probe.py    # 出 ./data/、./report_<时间戳>.html，并自动把结论写入 ./db/probe.db
 ```
 
 没有任何第三方依赖，Python ≥ 3.8 即可。
@@ -65,6 +65,8 @@ python3 run_probe.py --skip-collect
 | `--output PATH` | 指定报告输出路径，默认 `./report_<时间戳>.html` |
 | `--no-open` | 不自动打开浏览器（服务器 / SSH 环境必备） |
 | `--fail-on {warn,error}` | 存在该级别及以上问题时以退出码 2 结束 |
+| `--db PATH` | SQLite 路径，默认 `db/probe.db`；**每次巡检自动写入**，首次运行自动建表 |
+| `--no-db` | 不写数据库，只出报告（只要一份报告、或跑测试时用） |
 
 ### 退出码
 
@@ -134,6 +136,49 @@ Xid 需要 root 才能读 `dmesg`，读不到时记 `N/A`，同样不算健康�
 | `data/health_report.json` | 逐卡评分 + 检查项 + 覆盖率 + 整机汇总（含 hostname） |
 | `data/xid_*.log`、`data/gpu_retired_*.csv` | Xid 与 retired_pages 的原始采集 |
 | `report_<时间戳>.html` | 最终报告，单文件、可离线归档 |
+| `db/probe.db` | 巡检历史库，每次运行自动追加（`--no-db` 可关闭） |
+
+## 数据存储（可选，SQLite）
+
+HTML 报告是**快照**，只能回答"现在健康吗"，回答不了"是不是在变坏"。加一层 SQLite 之后，
+每次巡检的结论会落成表，可以查趋势、翻历史、看"这次比上次新出了什么问题"。
+
+```bash
+python3 run_probe.py --no-open                    # 巡检：默认自动写入 db/probe.db，无需初始化
+python3 db_query.py latest                        # 每台机最新一次，每卡一行
+python3 db_query.py errors --limit 20             # 最近的 warn / error 明细
+python3 db_query.py trend --uuid GPU-xxxxxxxx     # 单卡温度 / 功耗 / ECC 按天趋势
+python3 db_query.py regress                       # 最近两次对比：新增或升级的问题
+
+python3 run_probe.py --no-open --no-db            # 只要报告，不写库
+python3 db_init.py --force                        # 需要清空重来：删库重建
+```
+
+库文件默认落在 `db/probe.db`（相对脚本目录，不受当前工作目录影响），第一次跑就会自动建表，
+所以 `db_init.py` 只在你需要指定路径或清空重来时用。
+
+| 表 | 一行代表什么 |
+|----|--------------|
+| `probe_run` | 一次巡检（主机名 / 采集时间 / 驱动版本 / 整机分 / 覆盖率） |
+| `gpu_sample` | 某张卡在某次巡检里的数值快照（温度 / 功耗 / ECC / PCIe / Xid 计数） |
+| `health_finding` | 一张卡的一项检查结论（`item` + `level` + `message`） |
+| `xid_event` | 一条 Xid 事件，保留原始日志行 |
+
+三条设计约定：
+
+- **幂等**：`run_uid = sha1(hostname|collect_time|uuid 列表)`，同一份数据导两次仍然只有一行；
+- **NULL 不是 0**：字段取不到时存 `NULL`，绝不写 0——0 会被下游读成"没有 ECC 错误"；
+- **旁路**：入库失败只打印警告，不影响已经生成的报告；不想入库加 `--no-db` 即可。
+
+保留与备份：
+
+```bash
+python3 db_writer.py --db db/probe.db --prune-keep 90   # 每台机只保留最近 90 次（子表跟随级联删除）
+sqlite3 db/probe.db "VACUUM INTO 'backup.db'"           # 在线备份，不用停写、不会拷到半页
+```
+
+> 它不解决 7×24 采集与告警——那是 DCGM Exporter + Prometheus 的活；也不适合 200 台机器同时写一个库文件。
+> 定位是"单机巡检的历史档案"，机群规模化时请换 PostgreSQL 或直接上时序库。
 
 ## 目录结构
 
@@ -149,6 +194,10 @@ gpu-infra-probe/
 ├── generate_report.py        # 报告生成：数据注入模板
 ├── report_template.html      # 报告模板（Bootstrap + ECharts）
 ├── run_probe.py              # 主入口
+├── db_init.py                # 存储层：建库（执行 db/schema.sql）
+├── db_writer.py              # 存储层：巡检结果入库（幂等、单事务、失败不阻断）
+├── db_query.py               # 存储层：latest / runs / errors / trend / regress
+├── db/schema.sql             # 表与视图定义
 ├── thresholds.json           # 阈值配置（可选）
 ├── docs/
 │   ├── DESIGN.md             # 设计说明：数据流与取舍
@@ -164,7 +213,7 @@ gpu-infra-probe/
 
 ```bash
 pip install -r requirements-dev.txt
-pytest              # 56 个用例
+pytest              # 63 个用例
 ruff check .        # 静态检查
 ```
 

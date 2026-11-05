@@ -46,7 +46,7 @@ jobs:
         run: |
           mkdir -p /tmp/probe-data
           cp examples/sample_data/* /tmp/probe-data/
-          python run_probe.py --skip-collect --no-open \
+          python run_probe.py --skip-collect --no-open --no-db \
             --data-dir /tmp/probe-data \
             --output report_ci.html
 
