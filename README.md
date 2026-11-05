@@ -222,8 +222,15 @@ ruff check .        # 静态检查
 ## 真机验证
 
 不是"跑通样例就算"，是真的开了一台 GPU 云主机跑出来的。
+下面这份是**首次上机**跑出的报告原件（1 张 A10、空载、驱动 580.126.09）：
 
-![阿里云 GPU 实例](docs/images/ecs-a10-console.png)
+![真机巡检报告](docs/images/real-a10-report.png)
+
+<sub>报告原件：[`examples/real_a10_report_first_run.html`](examples/real_a10_report_first_run.html)，可直接用浏览器打开。</sub>
+
+运行环境：
+
+<img src="docs/images/ecs-a10-console.png" width="720" alt="阿里云 GPU 实例规格">
 
 | 项 | 值 |
 |----|----|
@@ -231,7 +238,7 @@ ruff check .        # 静态检查
 | 规格 | 8 vCPU / 30 GiB / **1 × NVIDIA A10 整卡**（23028 MiB） |
 | 驱动 / CUDA | **580.126.09 / 13.0** |
 | 采集方式 | `python3 run_probe.py --no-open`，无第三方依赖 |
-| 首次结果 | **6 项中 4 项可判定**，95 分 —— 报告留档在 [`examples/real_a10_report_first_run.html`](examples/real_a10_report_first_run.html) |
+| 首次结果 | **6 项中 4 项可判定**，95 分（就是上面那张报告） |
 
 ### 逐项对比
 
