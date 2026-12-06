@@ -377,10 +377,14 @@ var REPORT_DATA = __REPORT_DATA_PLACEHOLDER__;
         };
 
         var links = [];
+        // 用下标而不是字符串比较去重：'GPU10' > 'GPU2' 在字符串比较下成立，
+        // 10 卡以上的机器会漏掉边。这里按 matrix 里的出现顺序比下标。
+        var order = {};
+        names.forEach(function (n, i) { order[n] = i; });
         names.forEach(function (src) {
             var conns = (matrix[src] || {}).connections || {};
             Object.keys(conns).forEach(function (dst) {
-                if (src === dst || src > dst) return;
+                if (!(dst in order) || order[src] >= order[dst]) return;
                 var cell = conns[dst];
                 if (!cell || cell === 'N/A' || cell === 'X') return;
                 var prefix = (cell.match(/^[A-Za-z]+/) || [cell])[0];
