@@ -178,6 +178,32 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 8.5 PCIe 链路能力（gpumax / hostmax）
+#     只看「当前 vs 最大」会把空闲省电降速误判成故障；要判断「插错槽 / 平台给不够」，
+#     必须拿 GPU 自身能力（gpumax）和主机/插槽能力（hostmax）比。
+# ---------------------------------------------------------------------------
+PCIE_LINK_CSV="$OUTPUT_DIR/pcie_link_${TIMESTAMP}.csv"
+if [ "$HAS_NVIDIA_SMI" -eq 1 ]; then
+    run_cmd nvidia-smi --query-gpu=index,pci.bus_id,pcie.link.gen.gpumax,pcie.link.gen.gpucurrent,pcie.link.gen.hostmax,pcie.link.width.max,pcie.link.width.current \
+        --format=csv,noheader > "$PCIE_LINK_CSV" 2>/dev/null \
+        || echo "N/A (pcie.link.gen.hostmax 字段不可用)" > "$PCIE_LINK_CSV"
+else
+    echo "N/A (无 nvidia-smi)" > "$PCIE_LINK_CSV"
+fi
+
+# ---------------------------------------------------------------------------
+# 8.6 NVLink 链路带宽（每卡每条链路的速度）
+#     拓扑图只回答「两张卡之间有没有 NVLink」，这条回答「连得宽不宽」——
+#     单条链路从 26.5 GB/s 掉到 12.5 GB/s 或 N/A，是链路劣化 / lane 丢失的直接证据。
+# ---------------------------------------------------------------------------
+NVLINK_TXT="$OUTPUT_DIR/nvlink_${TIMESTAMP}.txt"
+if [ "$HAS_NVIDIA_SMI" -eq 1 ] && run_cmd nvidia-smi nvlink -s > "$NVLINK_TXT" 2>/dev/null; then
+    :
+else
+    echo "N/A (无 nvidia-smi 或该卡不支持 NVLink)" > "$NVLINK_TXT"
+fi
+
+# ---------------------------------------------------------------------------
 # 9. 采集元数据
 # ---------------------------------------------------------------------------
 META_JSON="$OUTPUT_DIR/collect_meta_${TIMESTAMP}.json"
@@ -198,7 +224,9 @@ cat > "$META_JSON" <<EOF
         "system_txt": "$(basename "$SYS_TXT")",
         "ecc_txt": "$(basename "$ECC_TXT")",
         "xid_log": "$(basename "$XID_LOG")",
-        "retired_csv": "$(basename "$RETIRED_CSV")"
+        "retired_csv": "$(basename "$RETIRED_CSV")",
+        "pcie_link_csv": "$(basename "$PCIE_LINK_CSV")",
+        "nvlink_txt": "$(basename "$NVLINK_TXT")"
     }
 }
 EOF

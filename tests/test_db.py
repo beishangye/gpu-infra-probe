@@ -95,7 +95,7 @@ def test_ingest_writes_per_gpu_rows(workdir, tmp_path):
         assert samples[2]["ecc_agg_uncorrectable"] == 1, "样本里 GPU2 有 1 个历史不可纠正错误"
         assert samples[2]["xid_error_count"] == 1, "Xid 79 必须计入 error 级"
 
-        assert conn.execute("SELECT COUNT(*) c FROM health_finding").fetchone()["c"] == 28
+        assert conn.execute("SELECT COUNT(*) c FROM health_finding").fetchone()["c"] == 32
         assert conn.execute("SELECT COUNT(*) c FROM xid_event").fetchone()["c"] == 2
     finally:
         conn.close()
@@ -172,7 +172,7 @@ def test_prune_keeps_recent_and_cascades(workdir, tmp_path):
     try:
         assert conn.execute("SELECT COUNT(*) c FROM probe_run").fetchone()["c"] == 1
         assert conn.execute("SELECT COUNT(*) c FROM gpu_sample").fetchone()["c"] == 4
-        assert conn.execute("SELECT COUNT(*) c FROM health_finding").fetchone()["c"] == 28
+        assert conn.execute("SELECT COUNT(*) c FROM health_finding").fetchone()["c"] == 32
     finally:
         conn.close()
 

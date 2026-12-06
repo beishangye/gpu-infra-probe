@@ -30,7 +30,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
-from health_check import build_events_map, XID_SEVERITY      # noqa: E402
+from health_check import build_events_map, unassigned_xid, XID_SEVERITY   # noqa: E402
 from parse_events import normalize_bus                        # noqa: E402
 from probe_version import __version__                           # noqa: E402
 
@@ -221,6 +221,16 @@ def ingest(data_dir, db_path=DEFAULT_DB, report_path=None, tool_version=None, ve
                         (run_id, _int(gpu.get("index")), normalize_bus(bus),
                          _int(xid.get("xid")), _text(xid.get("time")), _text(xid.get("raw"))),
                     )
+
+            # 归属不到任何 GPU 的 Xid（NVSwitch / PCIe 桥）也要留档：gpu_index 记 NULL，
+            # 不能因为「不知道算给谁」就丢掉——这类事件恰恰是织网问题的主要线索。
+            for event in unassigned_xid(events_data, gpus):
+                conn.execute(
+                    """INSERT INTO xid_event (run_id, gpu_index, pci_bus, xid_code, event_time, raw)
+                       VALUES (?, NULL, ?, ?, ?, ?)""",
+                    (run_id, _text(event.get("pci")),
+                     _int(event.get("xid")), _text(event.get("time")), _text(event.get("raw"))),
+                )
 
         gpu_count = len(gpus)
         if verbose:

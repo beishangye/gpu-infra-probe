@@ -172,6 +172,13 @@ var REPORT_DATA = __REPORT_DATA_PLACEHOLDER__;
             });
         });
 
+        // 整机级结论（不属于任何单张卡）：例如 Xid 的 PCI 不属于任何 GPU
+        (health.machine_checks || []).forEach(function (c) {
+            if (c.level === 'error' || c.level === 'warn') {
+                rows.push({ gpu: null, check: c });
+            }
+        });
+
         var html = '<div class="card"><div class="card-body"><h2>异常汇总</h2>';
 
         if (!rows.length) {
@@ -185,17 +192,23 @@ var REPORT_DATA = __REPORT_DATA_PLACEHOLDER__;
             rows.sort(function (a, b) {
                 var rank = { error: 0, warn: 1 };
                 var d = rank[a.check.level] - rank[b.check.level];
-                return d !== 0 ? d : (a.gpu.index - b.gpu.index);
+                if (d !== 0) return d;
+                var ai = a.gpu ? a.gpu.index : -1;   // 整机级结论排在最前
+                var bi = b.gpu ? b.gpu.index : -1;
+                return ai - bi;
             });
             html += '<table class="table table-sm align-middle mb-0"><thead><tr>'
                  + '<th style="width:90px">级别</th><th style="width:110px">GPU</th><th>说明</th>'
                  + '</tr></thead><tbody>';
             rows.forEach(function (r) {
                 var meta = LEVEL[r.check.level] || LEVEL.na;
+                var gpuCell = r.gpu
+                    ? 'GPU' + esc(r.gpu.index) + ' <span class="mono">'
+                      + (isNA(r.gpu.pci_bus_id) ? '' : esc(r.gpu.pci_bus_id)) + '</span>'
+                    : '<span class="mono">整机</span>';
                 html += '<tr>'
                      + '<td><span class="badge bg-' + meta[0] + '">' + meta[1] + '</span></td>'
-                     + '<td>GPU' + esc(r.gpu.index) + ' <span class="mono">'
-                     + (isNA(r.gpu.pci_bus_id) ? '' : esc(r.gpu.pci_bus_id)) + '</span></td>'
+                     + '<td>' + gpuCell + '</td>'
                      + '<td>' + esc(r.check.msg) + '</td>'
                      + '</tr>';
             });

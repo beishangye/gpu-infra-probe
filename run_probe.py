@@ -25,6 +25,7 @@ import parse_basic       # noqa: E402
 import parse_detail      # noqa: E402
 import parse_ecc         # noqa: E402
 import parse_events      # noqa: E402
+import parse_nvlink      # noqa: E402
 import parse_topo        # noqa: E402
 import health_check      # noqa: E402
 import generate_report   # noqa: E402
@@ -68,6 +69,7 @@ def run_parse(data_dir):
         ("详情字段", parse_detail.main),
         ("ECC 错误", parse_ecc.main),
         ("Xid 事件", parse_events.main),
+        ("NVLink 链路", parse_nvlink.main),
         ("互联拓扑", parse_topo.main),
     ]
     for name, func in steps:

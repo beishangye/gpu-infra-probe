@@ -210,12 +210,65 @@ def _check_pcie(gpu):
         return {'level': 'warn', 'item': 'pcie',
                 'msg': f'PCIe 链路宽度下降: {width_max_text}→{width_text}（检查金手指与插槽）'}
 
+    # 能力对比：卡本身支持 Gen5、但主机/槽位只给到 Gen3 —— 这是真降速，
+    # 不是省电。只有 --query-gpu 的 gpumax / hostmax 能看出来，
+    # 因为 -q 里的「Max」是协商后的结果，平台给多少它就是多少。
+    gen_gpumax = _parse_number(gpu.get('pcie_gen_gpumax'))
+    gen_hostmax = _parse_number(gpu.get('pcie_gen_hostmax'))
+    if gen_gpumax is not None and gen_hostmax is not None and gen_gpumax > gen_hostmax:
+        return {'level': 'warn', 'item': 'pcie',
+                'msg': f'PCIe 能力受限: GPU 支持 Gen{gen_gpumax:.0f}，'
+                       f'主机/插槽只给 Gen{gen_hostmax:.0f}（检查插槽、转接卡、BIOS 设置）'}
+
     if gen_cur is not None and gen_max is not None and gen_cur < gen_max:
         return {'level': 'ok', 'item': 'pcie',
                 'msg': f'PCIe 链路能力 {gen_max_text} {width_max_text}'
                        f'（当前 {gen_text}，空闲省电降速，属正常）'}
 
     return {'level': 'ok', 'item': 'pcie', 'msg': f'PCIe 链路正常: {gen_text} {width_text}'}
+
+
+def _check_nvlink(entry, expected_links=None):
+    """NVLink 链路带宽检查
+
+    拓扑图只回答「两张卡之间有没有 NVLink」；这里回答「连得宽不宽」。
+    H200 每卡 18 条、每条 26.562 GB/s，某条掉成 N/A 或明显低于同伴，
+    就是 lane 丢失 / 链路劣化的直接证据。
+    """
+    if not entry:
+        return {'level': 'na', 'item': 'nvlink',
+                'msg': 'NVLink 数据 N/A（单卡 / vGPU / 该卡不支持 NVLink）'}
+
+    links = entry.get('link_count') or 0
+    if links == 0:
+        return {'level': 'na', 'item': 'nvlink', 'msg': '该卡无 NVLink 链路'}
+
+    down = entry.get('down_links') or []
+    slow = entry.get('slow_links') or []
+    top = entry.get('max_gbs')
+    low = entry.get('min_gbs')
+    speed_text = f'{low:.3f}~{top:.3f} GB/s' if low is not None and top is not None else 'N/A'
+
+    if len(down) >= max(3, links // 4):
+        return {'level': 'error', 'item': 'nvlink',
+                'msg': f'{len(down)}/{links} 条 NVLink 不可用（{speed_text}），'
+                       f'互联能力显著下降，需检查链路与 NVSwitch'}
+
+    if down:
+        return {'level': 'warn', 'item': 'nvlink',
+                'msg': f'{len(down)}/{links} 条 NVLink 不可用（{speed_text}），'
+                       f'数据会绕路，带宽下降需关注'}
+
+    if slow:
+        return {'level': 'warn', 'item': 'nvlink',
+                'msg': f'{len(slow)}/{links} 条 NVLink 速率偏低（{speed_text}），疑似 lane 劣化'}
+
+    if expected_links and links < expected_links:
+        return {'level': 'warn', 'item': 'nvlink',
+                'msg': f'链路数 {links} 少于同机其他卡（{expected_links}），疑似部分 lane 未起来'}
+
+    return {'level': 'ok', 'item': 'nvlink',
+            'msg': f'{links} 条链路均正常，速率 {speed_text}'}
 
 
 def _check_ecc(ecc):
@@ -300,7 +353,7 @@ def _check_retired(events, gpu=None):
 # ---------------------------------------------------------------------------
 # 评分与汇总
 # ---------------------------------------------------------------------------
-def check_health(gpu, ecc=None, thresholds=None, events=None):
+def check_health(gpu, ecc=None, thresholds=None, events=None, nvlink=None, peer_link_count=None):
     """对单张卡执行全部检查，返回 checks 列表
 
     thresholds 为 None 时按 GPU 型号自动挑选阈值（H100 的温度墙与 A10 不同）。
@@ -315,6 +368,7 @@ def check_health(gpu, ecc=None, thresholds=None, events=None):
         _check_xid(events),
         _check_retired(events, gpu),
         _check_pcie(gpu),
+        _check_nvlink(nvlink, peer_link_count),
         _check_pstate(gpu),
     ]
 
@@ -365,10 +419,70 @@ def _events_for(events_map, bus_id):
     return events_map.get(normalize_bus(bus_id))
 
 
-def run_health_check(detail, ecc_map=None, events_map=None, thresholds=None):
-    """逐卡检查并汇总，返回整机报告"""
+def _machine_findings(unassigned_xid=None, total_xid=None):
+    """整机级结论：不属于任何单张卡，但要出现在报告里
+
+    Xid 的 PCI 地址如果对不上任何 GPU，说明事件来自 NVSwitch / PCIe 桥。
+    以前这类事件会被静默丢掉，既看不出织网有问题，也没法解释「为什么这条 Xid
+    没归到任何一张卡上」。现在单独列出来。
+    """
+    findings = []
+    items = unassigned_xid or []
+    if items:
+        codes = sorted({e.get('xid') for e in items if e.get('xid') is not None})
+        buses = sorted({e.get('pci') for e in items if e.get('pci')})
+        level = 'error' if any(XID_SEVERITY.get(c, ('warn', ''))[0] == 'error' for c in codes) else 'warn'
+        findings.append({
+            'level': level,
+            'item': 'xid_unassigned',
+            'msg': (f'{len(items)} 条 Xid 的 PCI 地址不属于任何 GPU'
+                    f'（PCI {", ".join(buses)}；Xid {", ".join(str(c) for c in codes)}），'
+                    f'多为 NVSwitch / PCIe 桥事件，已排除在单卡评分外，建议结合 lspci 排查'),
+        })
+    elif total_xid:
+        findings.append({
+            'level': 'info',
+            'item': 'xid_scope',
+            'msg': f'Xid 归属核对通过：{total_xid} 条事件全部匹配到具体 GPU（PCI 地址一致）',
+        })
+    return findings
+
+
+def _load_nvlink_map(data_dir, gpus):
+    """读取 gpu_nvlink.json，按 GPU index 建索引"""
+    path = data_dir / 'gpu_nvlink.json'
+    if not path.exists():
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        print(f'[WARN] gpu_nvlink.json 读取失败，NVLink 检查将标记为 N/A：{exc}')
+        return {}
+
+    by_uuid = {g.get('uuid'): g for g in gpus if g.get('uuid')}
+    result = {}
+    for item in data.get('gpus') or []:
+        entry = dict(item)
+        # index 对不上时按 UUID 兜底（多卡机 index 与 nvlink 输出一致，通常用不上）
+        index = entry.get('index')
+        if index is None and entry.get('uuid') in by_uuid:
+            index = by_uuid[entry['uuid']].get('index')
+        if index is not None:
+            result[index] = entry
+    return result
+
+
+def run_health_check(detail, ecc_map=None, events_map=None, thresholds=None,
+                     nvlink_map=None, unassigned_xid=None, total_xid=None):
+    """逐卡检查并汇总，返回整机报告
+
+    unassigned_xid：PCI 地址对不上任何 GPU 的 Xid 事件（多为 NVSwitch / PCIe 桥），
+    必须单独列出来，既不能塞给某张卡，也不能悄悄丢掉。
+    """
     cfg = thresholds or load_thresholds()
     ecc_map = ecc_map or {}
+    nvlink_map = nvlink_map or {}
     gpus = _as_gpu_list(detail)
 
     if not gpus:
@@ -379,20 +493,26 @@ def run_health_check(detail, ecc_map=None, events_map=None, thresholds=None):
             'coverage': {'judged': 0, 'total': 0},
             'gpus': [],
             'checks': [],
+            'machine_checks': [],
             'worst_gpu': None,
         }
 
     gpu_reports = []
     summary = {'error': 0, 'warn': 0, 'info': 0, 'ok': 0, 'na': 0}
     flat_checks = []
+    # 同机最健康的卡有几条链路，作为「链路数是否偏少」的参照
+    peer_links = max((v.get('link_count') or 0 for v in nvlink_map.values()), default=0) or None
 
     for gpu in gpus:
         bus_id = gpu.get('pci_bus_id')
+        gpu_index = gpu.get('index')
         checks = check_health(
             gpu,
             ecc=ecc_map.get(bus_id),
             thresholds=thresholds_for(gpu, cfg),
             events=_events_for(events_map, bus_id),
+            nvlink=nvlink_map.get(gpu_index),
+            peer_link_count=peer_links,
         )
         for check in checks:
             summary[check['level']] = summary.get(check['level'], 0) + 1
@@ -419,6 +539,10 @@ def run_health_check(detail, ecc_map=None, events_map=None, thresholds=None):
     else:
         coverage = check_coverage([])
 
+    machine_checks = _machine_findings(unassigned_xid, total_xid)
+    for check in machine_checks:
+        summary[check['level']] = summary.get(check['level'], 0) + 1
+
     return {
         'score': overall,
         'gpu_count': len(gpu_reports),
@@ -426,6 +550,7 @@ def run_health_check(detail, ecc_map=None, events_map=None, thresholds=None):
         'coverage': coverage,
         'gpus': gpu_reports,
         'checks': flat_checks,
+        'machine_checks': machine_checks,
         'worst_gpu': {'index': worst['index'], 'pci_bus_id': worst['pci_bus_id']} if worst else None,
     }
 
@@ -452,6 +577,28 @@ def build_events_map(events_data, gpus):
             'retired_pending': retired.get(bus),
         }
     return events_map
+
+
+def unassigned_xid(events_data, gpus):
+    """挑出 PCI 地址对不上任何 GPU 的 Xid 事件（多为 NVSwitch / PCIe 桥）"""
+    if not events_data:
+        return []
+    gpu_buses = {normalize_bus(g.get('pci_bus_id')) for g in gpus}
+    gpu_buses.discard(None)
+    return [e for e in (events_data.get('events') or []) if e.get('pci') not in gpu_buses]
+
+
+def _load_events_raw(data_dir):
+    """读取 gpu_events.json 原文（需要全量事件才能做归属核对）"""
+    path = data_dir / 'gpu_events.json'
+    if not path.exists():
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f) or {}
+    except (OSError, ValueError) as exc:
+        print(f'[WARN] gpu_events.json 读取失败：{exc}')
+        return {}
 
 
 def _load_events_map(data_dir, detail):
@@ -491,8 +638,17 @@ def main(data_dir=None):
         except (OSError, ValueError) as exc:
             print(f'[WARN] gpu_ecc.json 读取失败，ECC 检查将标记为 N/A：{exc}')
 
+    gpus = _as_gpu_list(detail)
     events_map = _load_events_map(data_dir, detail)
-    report = run_health_check(detail, ecc_map, events_map)
+    events_raw = _load_events_raw(data_dir)
+    total_xid = len(events_raw.get('events') or [])
+    unassigned = unassigned_xid(events_raw, gpus)
+    nvlink_map = _load_nvlink_map(data_dir, gpus)
+
+    report = run_health_check(detail, ecc_map, events_map,
+                              nvlink_map=nvlink_map,
+                              unassigned_xid=unassigned,
+                              total_xid=total_xid)
 
     # 带上主机名，多机汇总时不会串台
     meta_path = data_dir / 'latest_meta.json'
@@ -521,6 +677,9 @@ def main(data_dir=None):
         for check in gpu['checks']:
             if check['level'] in ('error', 'warn'):
                 print(f"      [{check['level'].upper():5s}] {check['msg']}")
+    for check in report.get('machine_checks') or []:
+        if check['level'] in ('error', 'warn'):
+            print(f"  [{check['level'].upper():5s}] {check['msg']}")
     print(f'  -> JSON 已写出: {out_path}')
     return True
 

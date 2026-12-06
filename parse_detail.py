@@ -5,6 +5,7 @@
 # 必须按段落切分后逐卡解析，否则多卡机器只会读到第 1 张卡的数据。
 
 import re
+import csv
 import sys
 import json
 from pathlib import Path
@@ -175,6 +176,51 @@ def parse_detail(txt_path):
     }
 
 
+def _load_pcie_links(data_dir):
+    """读 pcie_link_*.csv，补上 -q 里拿不到的「主机侧能力」
+
+    nvidia-smi -q 的 GPU Link Info 只给「协商后的 Max / Current」，
+    判断不了「卡能跑 Gen5、槽位只给 Gen3」这种情况。hostmax 只有
+    --query-gpu=pcie.link.gen.hostmax 能给。
+    返回 {index: {pcie_gen_gpumax, pcie_gen_hostmax, ...}}，失败返回空字典。
+    """
+    path = find_latest(data_dir, 'pcie_link_*.csv')
+    if not path:
+        return {}
+    try:
+        text = path.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        return {}
+    if not text or text.startswith('N/A'):
+        return {}
+
+    links = {}
+    for row in csv.reader(text.splitlines()):
+        row = [c.strip() for c in row]
+        if not row or row[0].lower() == 'index':
+            continue  # 表头（collect.sh 用 noheader，这里兼容带表头的情况）
+        try:
+            index = int(row[0])
+        except (ValueError, IndexError):
+            continue
+        if len(row) < 7:
+            continue
+        links[index] = {
+            'pcie_gen_gpumax': _num_or_none(row[2]),
+            'pcie_gen_gpucurrent': _num_or_none(row[3]),
+            'pcie_gen_hostmax': _num_or_none(row[4]),
+            'link_width_max': _num_or_none(row[5]),
+            'link_width_current': _num_or_none(row[6]),
+        }
+    return links
+
+
+def _num_or_none(value):
+    """'16' / '5' -> int；'N/A' / '[N/A]' -> None"""
+    m = re.search(r'\d+', str(value or ''))
+    return int(m.group(0)) if m else None
+
+
 def find_latest(data_dir, pattern):
     files = sorted(Path(data_dir).glob(pattern), reverse=True)
     return files[0] if files else None
@@ -190,6 +236,20 @@ def main(data_dir=None):
         return False
 
     info = parse_detail(latest)
+
+    # 合并 PCIe 链路能力：hostmax / gpumax 只有 --query-gpu 能拿到
+    links = _load_pcie_links(data_dir)
+    for gpu in info['gpus']:
+        extra = links.get(gpu.get('index'))
+        if not extra:
+            continue
+        gpu['pcie_gen_gpumax'] = extra.get('pcie_gen_gpumax')
+        gpu['pcie_gen_hostmax'] = extra.get('pcie_gen_hostmax')
+        # -q 没解析出宽度时，用 query 的值兜底
+        if gpu.get('link_width_max') is None and extra.get('link_width_max'):
+            gpu['link_width_max'] = f"{extra['link_width_max']}x"
+        if gpu.get('link_width_current') is None and extra.get('link_width_current'):
+            gpu['link_width_current'] = f"{extra['link_width_current']}x"
 
     out_path = data_dir / 'gpu_detail.json'
     with open(out_path, 'w', encoding='utf-8') as f:

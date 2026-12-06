@@ -22,9 +22,11 @@
 
 - **一条命令跑完 5 个阶段**：采集 → 解析 → 健康检查 → 报告 → 自动打开
 - **逐卡巡检**：每张卡独立解析、独立评分，整机分取最差卡
-- **健康检查 7 项**：温度、功耗、ECC、内核 Xid、Retired Pages、PCIe 链路、P-State
+- **健康检查 8 项**：温度、功耗、ECC、内核 Xid、Retired Pages、PCIe 链路能力、NVLink 带宽、P-State
 - **有证据链**：从 `dmesg` 提取 NVRM Xid（79 掉卡 / 48 DBE 直接判定硬件故障）、从 `retired_pages.pending` 拿 RMA 依据，不再只靠温度猜
-- **PCIe 降速检测**：对比「最大链路能力」与「当前协商值」，抓出 x16 掉 x8 / Gen4 掉 Gen3
+- **PCIe 能力对比**：GPU 能力（gpumax）与主机能力（hostmax）对比，抓出「卡支持 Gen5、插槽只给 Gen3」；当前值低于最大值只算空闲省电，不扣分
+- **NVLink 带宽**：每卡每条链路速率，单条掉成 N/A 或明显低于同伴就是 lane 丢失/劣化
+- **Xid 归属核对**：PCI 地址对不上任何 GPU 的 Xid（NVSwitch / PCIe 桥）单独列出，不硬塞给某张卡
 - **ECC 分级**：区分本次上电（Volatile）与终身累计（Aggregate），避免历史错误永久告警
 - **不把工况当故障**：满载贴 TDP、空闲卡 P8 都属正常，不扣分
 - **测不到不等于健康**：全部指标读不到时健康分显示 `N/A`，并给出「有效指标 x/y」覆盖率
@@ -97,12 +99,17 @@ python3 run_probe.py --skip-collect
 | ECC 可纠正 | 同上 | 本次上电 >0 → 警告；仅历史 → 提示 | ✅ |
 | 内核 Xid | `dmesg` 的 `NVRM: Xid` | 79 / 48 / 62 / 94 / 95 等 → 异常；13 / 31 / 43 等 → 警告 | ✅ |
 | Retired Pages | `retired_pages.pending` | `Yes` → 异常（需重启后再看，仍为 Yes 即 RMA） | ✅ |
-| PCIe 链路 | `PCIe Generation / Link Width` 的 Max 与 Current | 当前值低于最大值 → 警告（链路降速） | ✅ |
+| PCIe 宽度 | `Link Width` 的 Max 与 Current | x16→x8 → 警告（不会为省电降宽，掉了就是接触/插槽问题） | ✅ |
+| PCIe 能力 | `pcie.link.gen.gpumax` vs `hostmax` | GPU 支持 Gen5、主机只给 Gen3 → 警告（插错槽 / 转接卡 / BIOS） | ✅ |
+| NVLink 带宽 | `nvidia-smi nvlink -s` | 单条链路 N/A → 警告；掉 1/4 以上 → 异常；速率明显偏低 → 警告 | ✅ |
 | P-State | `Performance State` | **仅展示，不参与评分**（空闲卡常态 P8） | ❌ |
 
-> 两条容易踩的坑，这里都刻意避开了：
+> 三条容易踩的坑，这里都刻意避开了：
 > ① 满载训练的卡 Power Draw 就是贴着 TDP，判成异常等于给每张干活的卡拉黑；
-> ② 空闲卡停在 P8 是省电策略，不是故障。它们都是**工况**，不是**健康度**。
+> ② 空闲卡停在 P8、PCIe 降到 Gen1，都是省电策略，不是故障；
+> ③ 判定 PCIe 不能只比「当前 vs 最大」——那只能看出省电降速，看不出「平台给不够」。
+>
+> 它们都是**工况**，不是**健康度**。
 
 ECC 数据读到了但字段不认识时，标记为 `warn`（"格式未识别"）而不是 `ok`——**查不出来不等于没问题**。
 Xid 需要 root 才能读 `dmesg`，读不到时记 `N/A`，同样不算健康。
@@ -131,7 +138,9 @@ Xid 需要 root 才能读 `dmesg`，读不到时记 `N/A`，同样不算健康�
 | `data/gpu_info.json` | GPU 基础信息（型号 / UUID / 显存 / 驱动） |
 | `data/gpu_detail.json` | 逐卡详情（温度 / 功耗 / P-State / PCIe / 显存），`gpus` 为数组 |
 | `data/gpu_ecc.json` | 逐卡 ECC 计数（volatile / aggregate） |
-| `data/gpu_events.json` | 逐卡 Xid 事件与 retired_pages 状态 |
+| `data/gpu_events.json` | 逐卡 Xid 事件与 retired_pages 状态（含未归属事件） |
+| `data/gpu_nvlink.json` | 逐卡 NVLink 链路数与速率（最小/最大 GB/s、异常链路） |
+| `data/pcie_link_*.csv` | 原始 PCIe 能力：gpumax / hostmax / 宽度 |
 | `data/gpu_topology.json` | 互联拓扑矩阵 |
 | `data/health_report.json` | 逐卡评分 + 检查项 + 覆盖率 + 整机汇总（含 hostname） |
 | `data/xid_*.log`、`data/gpu_retired_*.csv` | Xid 与 retired_pages 的原始采集 |
@@ -188,7 +197,8 @@ gpu-infra-probe/
 ├── parse_basic.py            # 解析层：--query-gpu CSV
 ├── parse_detail.py           # 解析层：nvidia-smi -q，按 GPU 段逐卡解析
 ├── parse_ecc.py              # 解析层：ECC 计数（兼容新旧两种格式）
-├── parse_events.py           # 解析层：内核 Xid 事件 + retired_pages
+├── parse_events.py           # 解析层：内核 Xid 事件 + retired_pages（含归属核对）
+├── parse_nvlink.py           # 解析层：NVLink 链路带宽
 ├── parse_topo.py             # 解析层：topo -m 矩阵
 ├── health_check.py           # 健康检查：逐卡评分 + 阈值 + 覆盖率
 ├── generate_report.py        # 报告生成：数据注入模板
@@ -272,7 +282,7 @@ ruff check .        # 静态检查
 | 项 | 值 |
 |----|----|
 | 环境 | 8 × NVIDIA H200（143771 MiB / 卡），驱动 595.71.05 / CUDA 13.2，Ubuntu 24.04 |
-| 结果 | 8 卡两两 `NV18` 全互联，6/6 项判定 |
+| 结果 | 8 卡两两 `NV18` 全互联，每卡 18 条 NVLink 均 26.562 GB/s，7/7 项可判定 |
 
 这台机器暴露了第五个真机问题：**`nvidia-smi topo -m` 的表头带 ANSI 下划线转义**
 （`\x1b[4mGPU0`）。旧代码用 `strip().startswith('GPU0')` 找表头，因为开头是转义字符
@@ -287,6 +297,23 @@ ruff check .        # 静态检查
 
 回归用例 [`tests/test_parse_topo_h200.py`](tests/test_parse_topo_h200.py)，样本就是那台机器
 原样采集的输出（**故意保留转义字符**，否则测不出这个问题）。
+
+### 拓扑之外的三个判据（v1.3.0）
+
+同一台机器的数据还暴露出「只比当前值」不够，于是补了三项：
+
+**① PCIe 能力对比**。原来只比「当前 vs 最大」，修掉空闲降速的误报后，又漏掉了
+「卡支持 Gen5、插槽只给 Gen3」这种真降速。现在用
+`pcie.link.gen.gpumax` 与 `pcie.link.gen.hostmax` 对比，**能力不够才报，省电降速不报**。
+
+**② NVLink 带宽**。拓扑图只回答「两张卡之间有没有 NVLink」，`nvidia-smi nvlink -s`
+才回答「连得宽不宽」。这张卡 18 条链路是否都起来、速率是否都到 26.562 GB/s、
+单条掉成 N/A 还是整体劣化——都能判。
+
+**③ Xid 归属核对**。`dmesg` 里的 Xid 是带 PCI 地址的，但**不是每条都属于某张 GPU**
+——`05:00` 就是这台机器上的 NVSwitch 桥。过去的实现会把对不上卡的事件静默丢掉，
+现在单独列进报告的「异常汇总」（标记为「整机」），并且照原样存进数据库
+（`xid_event.gpu_index` 记 NULL），既不硬塞给某张卡，也不假装没发生。
 
 ### 这一轮学到的
 
